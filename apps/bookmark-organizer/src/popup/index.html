@@ -127,6 +127,12 @@
             </div>
           </div>
 
+          <!-- Workspace Tab Selector -->
+          <div class="form-group">
+            <label for="captureCategorySelect" class="form-label" id="captureCategoryLabel">Workspace Tab</label>
+            <select id="captureCategorySelect" class="form-input"></select>
+          </div>
+
           <!-- Group Combobox Selector -->
           <div class="form-group">
             <label for="captureGroupInput" class="form-label" id="captureGroupLabel">Target Group</label>
@@ -139,7 +145,7 @@
                 aria-autocomplete="list"
                 aria-expanded="false"
                 aria-controls="groupSuggestionsList"
-                placeholder="Search group by name, tab, or existing link..."
+                placeholder="Select or type a group name..."
                 autocomplete="off"
               >
               <button type="button" id="captureGroupToggleBtn" class="combobox-toggle-btn" aria-label="Toggle group suggestions">
@@ -148,6 +154,7 @@
               <input type="hidden" id="captureGroupId" value="">
               <div id="groupSuggestionsList" class="group-suggestions-list" role="listbox" style="display: none;"></div>
             </div>
+            <p id="groupCreateHint" class="form-hint-info" style="display: none;"></p>
             <p id="groupValidationHint" class="form-hint-error" style="display: none;"></p>
           </div>
 

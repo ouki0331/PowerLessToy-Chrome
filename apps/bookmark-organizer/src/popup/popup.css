@@ -429,6 +429,12 @@ mark.search-highlight {
   margin-top: 4px;
 }
 
+.form-hint-info {
+  color: var(--accent-color);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
 .form-input {
   width: 100%;
   height: 32px;
@@ -620,8 +626,17 @@ mark.search-highlight {
 }
 
 .combobox-group-item:hover,
-.combobox-group-item.is-selected {
+.combobox-group-item.is-selected,
+.combobox-group-item.is-highlighted {
   background-color: var(--accent-subtle);
+}
+
+.combobox-group-item.is-create-new {
+  font-weight: 600;
+  color: var(--accent-color);
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 2px;
+  padding-top: 7px;
 }
 
 .combobox-group-tab {

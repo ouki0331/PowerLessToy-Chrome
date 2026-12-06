@@ -21,6 +21,7 @@ import {
   deleteGroup,
   addLink,
   editLink,
+  moveLink,
   deleteLink,
   pinLink,
   unpinLink,
@@ -312,12 +313,13 @@ async function bootstrapApp() {
   await initBackgroundUI(elements, openModal, closeModal);
 
   if (typeof window !== "undefined" && window.location?.hash) {
-    if (window.location.hash === "#export") {
+    const searchQuery = parseSearchHash(window.location.hash);
+    if (searchQuery !== null) {
+      setTimeout(() => openSearchModal(searchQuery), 100);
+    } else if (window.location.hash === "#export") {
       setTimeout(() => openExportModal(), 100);
     } else if (window.location.hash === "#import") {
       setTimeout(() => elements.importFileInput?.click(), 100);
-    } else if (window.location.hash === "#search") {
-      setTimeout(() => openSearchModal(""), 100);
     }
   }
 
@@ -821,13 +823,18 @@ function setupEventListeners() {
   // Global keyboard shortcuts for Centralized Search (Ctrl/Cmd+K and '/')
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("keydown", handleGlobalSearchKeydown);
+    document.addEventListener("dragend", () => {
+      if (currentDraggedLinkId) {
+        clearLinkDragState();
+      }
+    });
   }
 
   // Extension command listener (when user triggers shortcut via browser extension command)
   if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg && msg.type === "OPEN_BOOKMARK_SEARCH") {
-        openSearchModal("");
+        openSearchModal(msg.initialQuery || "");
         if (typeof sendResponse === "function") {
           sendResponse({ success: true });
         }
@@ -846,18 +853,58 @@ function setupEventListeners() {
   // Hash route listener for in-situ overlay triggers
   if (typeof window !== "undefined" && window.addEventListener) {
     window.addEventListener("hashchange", () => {
-      if (window.location.hash === "#search") {
-        openSearchModal("");
-      } else if (window.location.hash === "#export") {
+      const hash = window.location.hash;
+      const searchQuery = parseSearchHash(hash);
+      if (searchQuery !== null) {
+        openSearchModal(searchQuery);
+      } else if (hash === "#export") {
         openExportModal();
-      } else if (window.location.hash === "#import") {
+      } else if (hash === "#import") {
         elements.importFileInput?.click();
       }
     });
   }
 }
 
+function parseSearchHash(hash) {
+  if (!hash || typeof hash !== "string") return null;
+  if (hash === "#search") return "";
+  if (hash.startsWith("#search=")) {
+    const raw = hash.slice("#search=".length);
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return null;
+}
+
 let currentDraggedGroupId = null;
+let currentDraggedLinkId = null;
+let currentDraggedLinkSourceGroupId = null;
+let currentDraggedLinkRevision = null;
+let tabHoverSwitchTimer = null;
+const LINK_DRAG_MIME = "application/x-powerlesstoy-link";
+
+function clearLinkDragState() {
+  if (tabHoverSwitchTimer) {
+    clearTimeout(tabHoverSwitchTimer);
+    tabHoverSwitchTimer = null;
+  }
+  currentDraggedLinkId = null;
+  currentDraggedLinkSourceGroupId = null;
+  currentDraggedLinkRevision = null;
+  document.querySelectorAll?.(".link-item.is-dragging-link")?.forEach((el) => {
+    el.classList.remove("is-dragging-link");
+  });
+  document.querySelectorAll?.(".group-card.link-drop-target")?.forEach((el) => {
+    el.classList.remove("link-drop-target");
+  });
+  document.querySelectorAll?.(".category-tab.tab-drop-hover")?.forEach((el) => {
+    el.classList.remove("tab-drop-hover");
+  });
+}
 
 function getCategorySortMode(categoryId) {
   try {
@@ -2140,6 +2187,51 @@ function renderCategoryTabs(maintainActiveFocus = false) {
     tab.textContent = cat.name;
 
     tab.addEventListener("click", () => switchCategory(cat.id, false));
+
+    tab.addEventListener("dragover", (e) => {
+      if (!currentDraggedLinkId || cat.id === state.data.activeCategoryId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+
+      if (!tab.classList.contains("tab-drop-hover")) {
+        document.querySelectorAll?.(".category-tab.tab-drop-hover")?.forEach((el) => {
+          if (el !== tab) el.classList.remove("tab-drop-hover");
+        });
+        tab.classList.add("tab-drop-hover");
+        if (tabHoverSwitchTimer) {
+          clearTimeout(tabHoverSwitchTimer);
+          tabHoverSwitchTimer = null;
+        }
+        tabHoverSwitchTimer = setTimeout(async () => {
+          tabHoverSwitchTimer = null;
+          tab.classList.remove("tab-drop-hover");
+          if (!currentDraggedLinkId || cat.id === state.data.activeCategoryId) return;
+          try {
+            await switchCategory(cat.id, false);
+          } catch (err) {
+            console.error("Failed to auto-switch category on drag hover:", err);
+          }
+        }, 350);
+      }
+    });
+
+    tab.addEventListener("dragleave", (e) => {
+      if (!tab.contains?.(e.relatedTarget)) {
+        tab.classList.remove("tab-drop-hover");
+        if (tabHoverSwitchTimer) {
+          clearTimeout(tabHoverSwitchTimer);
+          tabHoverSwitchTimer = null;
+        }
+      }
+    });
+
+    tab.addEventListener("drop", (e) => {
+      if (!currentDraggedLinkId) return;
+      e.preventDefault();
+      tab.classList.remove("tab-drop-hover");
+      clearLinkDragState();
+    });
+
     elements.categoryTabs.appendChild(tab);
 
     if (maintainActiveFocus && cat.id === previouslyFocusedId) {
@@ -2432,31 +2524,78 @@ function setupDragHandleEvents(dragHandle, card, group) {
 
 function setupCardDropEvents(card, group) {
   card.addEventListener("dragover", (e) => {
-    if (!currentDraggedGroupId || currentDraggedGroupId === group.id) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (currentDraggedGroupId) {
+      if (currentDraggedGroupId === group.id) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
 
-    const rect = card.getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    if (e.clientY < midY) {
-      card.classList.add("drop-target-before");
-      card.classList.remove("drop-target-after");
-    } else {
-      card.classList.add("drop-target-after");
-      card.classList.remove("drop-target-before");
+      const rect = card.getBoundingClientRect ? card.getBoundingClientRect() : { top: 0, height: 100 };
+      const midY = rect.top + rect.height / 2;
+      if ((e.clientY ?? 0) < midY) {
+        card.classList.add("drop-target-before");
+        card.classList.remove("drop-target-after");
+      } else {
+        card.classList.add("drop-target-after");
+        card.classList.remove("drop-target-before");
+      }
+      return;
+    }
+
+    const hasLinkMime =
+      Boolean(e.dataTransfer?.types) && Array.from(e.dataTransfer.types).includes(LINK_DRAG_MIME);
+    if ((currentDraggedLinkId || hasLinkMime) && group.id !== currentDraggedLinkSourceGroupId) {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      card.classList.add("link-drop-target");
     }
   });
 
   card.addEventListener("dragleave", (e) => {
-    if (!card.contains(e.relatedTarget)) {
-      card.classList.remove("drop-target-before", "drop-target-after");
+    if (!card.contains?.(e.relatedTarget)) {
+      card.classList.remove("drop-target-before", "drop-target-after", "link-drop-target");
     }
   });
 
   card.addEventListener("drop", async (e) => {
+    card.classList.remove("drop-target-before", "drop-target-after", "link-drop-target");
+
+    let linkDragPayload = null;
+    if (currentDraggedLinkId) {
+      linkDragPayload = {
+        linkId: currentDraggedLinkId,
+        sourceGroupId: currentDraggedLinkSourceGroupId,
+        revision: currentDraggedLinkRevision
+      };
+    } else if (e.dataTransfer && typeof e.dataTransfer.getData === "function") {
+      const rawPayload = e.dataTransfer.getData(LINK_DRAG_MIME);
+      if (rawPayload) {
+        try {
+          linkDragPayload = JSON.parse(rawPayload);
+        } catch {}
+      }
+    }
+
+    if (linkDragPayload && linkDragPayload.linkId) {
+      e.preventDefault();
+      e.stopPropagation?.();
+      const { linkId, sourceGroupId, revision } = linkDragPayload;
+      clearLinkDragState();
+      if (group.id === sourceGroupId) return;
+
+      try {
+        const movedLink = await moveLink(state.data, linkId, group.id, revision);
+        await renderGroups();
+        renderPinnedShelf();
+        announceA11y(t("linkMoved", movedLink.name, group.name));
+      } catch (err) {
+        console.error("Failed to move link on drop:", err);
+      }
+      return;
+    }
+
+    if (!currentDraggedGroupId && !state.isManageMode) return;
     e.preventDefault();
     const sourceId = currentDraggedGroupId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : null);
-    card.classList.remove("drop-target-before", "drop-target-after");
     if (!sourceId || sourceId === group.id) return;
 
     const activeCat = getActiveCategory();
@@ -2473,8 +2612,8 @@ function setupCardDropEvents(card, group) {
     if (sourceIndex === -1 || targetIndex === -1) return;
 
     const [movedGroup] = catGroups.splice(sourceIndex, 1);
-    const rect = card.getBoundingClientRect();
-    const insertBefore = e.clientY < rect.top + rect.height / 2;
+    const rect = card.getBoundingClientRect ? card.getBoundingClientRect() : { top: 0, height: 100 };
+    const insertBefore = (e.clientY ?? 0) < rect.top + rect.height / 2;
     const newTargetIndex = catGroups.findIndex((g) => g.id === group.id);
     const insertIndex = insertBefore ? newTargetIndex : newTargetIndex + 1;
     catGroups.splice(insertIndex, 0, movedGroup);
@@ -2497,6 +2636,9 @@ function createGroupCard(group) {
   card.dataset.groupId = group.id;
   card.setAttribute("aria-labelledby", `group-title-${group.id}`);
 
+  // Always bind card drop events so bookmark drag-and-drop works in both Manage Mode and Shift+drag
+  setupCardDropEvents(card, group);
+
   // Card Header
   const header = document.createElement("div");
   header.className = "group-card-header";
@@ -2516,8 +2658,6 @@ function createGroupCard(group) {
 
     setupDragHandleEvents(dragHandle, card, group);
     lead.appendChild(dragHandle);
-
-    setupCardDropEvents(card, group);
   }
 
   const title = document.createElement("h3");
@@ -2751,6 +2891,35 @@ function createLinkItem(link, group) {
   const item = document.createElement("li");
   item.className = `link-item ${link.hidden === true ? "is-hidden-bookmark" : ""}`.trim();
   item.dataset.linkId = link.id;
+  item.dataset.groupId = group.id;
+  item.setAttribute("draggable", "true");
+
+  item.addEventListener("dragstart", (e) => {
+    if (currentDraggedGroupId || currentDraggedPinnedId) return;
+    if (!state.isManageMode && !e.shiftKey) return;
+    e.stopPropagation?.();
+    currentDraggedLinkId = link.id;
+    currentDraggedLinkSourceGroupId = group.id;
+    currentDraggedLinkRevision = link.revision;
+    item.classList.add("is-dragging-link");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      try {
+        e.dataTransfer.setData(
+          LINK_DRAG_MIME,
+          JSON.stringify({
+            linkId: link.id,
+            sourceGroupId: group.id,
+            revision: link.revision
+          })
+        );
+      } catch {}
+    }
+  });
+
+  item.addEventListener("dragend", () => {
+    clearLinkDragState();
+  });
 
   const isExpanded = state.expandedLinks.get(group.id) === link.id;
   const isPinned = link.pinned === true;
@@ -2765,6 +2934,20 @@ function createLinkItem(link, group) {
   // Row Container (BMK-HIT-001: full row clickable, min-height 48px)
   const row = document.createElement("div");
   row.className = "link-row";
+
+  if (state.isManageMode) {
+    const linkDragHandle = document.createElement("button");
+    linkDragHandle.type = "button";
+    linkDragHandle.className = "link-drag-handle";
+    linkDragHandle.setAttribute("aria-label", t("linkDragHandleAria", link.name));
+    linkDragHandle.title = t("linkDragHandleAria", link.name);
+    renderSvgIcon(linkDragHandle, SVG_ICONS.dragHandle);
+    linkDragHandle.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    row.appendChild(linkDragHandle);
+  }
 
   // Anchor spanning primary click area (Title + URL Summary + inline whitespace)
   const anchor = document.createElement("a");
@@ -3566,6 +3749,84 @@ function openEditLinkModal(link) {
   urlGroup.appendChild(urlError);
   container.appendChild(urlGroup);
 
+  // Workspace Tab & Group Selectors (Cascading)
+  const currentGroup = (state.data?.groups || []).find((g) => g.id === link.groupId);
+  const currentCategoryId =
+    currentGroup?.categoryId || getActiveCategory()?.id || state.data?.categories?.[0]?.id || "";
+
+  const categoryFieldGroup = document.createElement("div");
+  categoryFieldGroup.className = "form-group";
+  const categoryLabel = document.createElement("label");
+  categoryLabel.className = "form-label";
+  categoryLabel.htmlFor = "editLinkCategorySelect";
+  categoryLabel.textContent = t("editLinkCategoryLabel");
+  const categorySelect = document.createElement("select");
+  categorySelect.id = "editLinkCategorySelect";
+  categorySelect.className = "form-input";
+  (state.data?.categories || []).forEach((cat) => {
+    const opt = document.createElement("option");
+    opt.value = cat.id;
+    opt.textContent = cat.name;
+    categorySelect.appendChild(opt);
+  });
+  categorySelect.value = currentCategoryId;
+  categoryFieldGroup.appendChild(categoryLabel);
+  categoryFieldGroup.appendChild(categorySelect);
+  container.appendChild(categoryFieldGroup);
+
+  const groupFieldGroup = document.createElement("div");
+  groupFieldGroup.className = "form-group";
+  const groupLabel = document.createElement("label");
+  groupLabel.className = "form-label";
+  groupLabel.htmlFor = "editLinkGroupSelect";
+  groupLabel.textContent = t("editLinkGroupLabel");
+  const groupSelect = document.createElement("select");
+  groupSelect.id = "editLinkGroupSelect";
+  groupSelect.className = "form-input";
+  const groupError = document.createElement("span");
+  groupError.className = "form-error-msg";
+  groupError.style.display = "none";
+
+  function populateEditGroupSelect(catId, preferredGroupId = null) {
+    groupSelect.innerHTML = "";
+    const catGroups = (state.data?.groups || [])
+      .filter((g) => g.categoryId === catId)
+      .sort((a, b) => (a.sortOrder ?? a.createdAt ?? 0) - (b.sortOrder ?? b.createdAt ?? 0));
+
+    if (catGroups.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = t("noGroupsInCat");
+      groupSelect.appendChild(opt);
+      groupSelect.value = "";
+      groupSelect.disabled = true;
+    } else {
+      catGroups.forEach((g) => {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = g.name;
+        groupSelect.appendChild(opt);
+      });
+      groupSelect.disabled = false;
+      if (preferredGroupId && catGroups.some((g) => g.id === preferredGroupId)) {
+        groupSelect.value = preferredGroupId;
+      } else {
+        groupSelect.value = catGroups[0].id;
+      }
+    }
+  }
+
+  populateEditGroupSelect(currentCategoryId, link.groupId);
+  categorySelect.addEventListener("change", () => {
+    groupError.style.display = "none";
+    populateEditGroupSelect(categorySelect.value);
+  });
+
+  groupFieldGroup.appendChild(groupLabel);
+  groupFieldGroup.appendChild(groupSelect);
+  groupFieldGroup.appendChild(groupError);
+  container.appendChild(groupFieldGroup);
+
   // Badge Field
   const badgeGroup = document.createElement("div");
   badgeGroup.className = "form-group";
@@ -3629,6 +3890,7 @@ function openEditLinkModal(link) {
     const urlVal = urlInput.value.trim();
     const badgeVal = customBadgeInput.value.trim();
     const hiddenVal = Boolean(hiddenCheckbox.checked);
+    const targetGroupId = groupSelect.value;
 
     if (!nameVal) {
       nameInput.classList.add("has-error");
@@ -3650,16 +3912,29 @@ function openEditLinkModal(link) {
       urlError.style.display = "none";
     }
 
+    if (!targetGroupId) {
+      groupSelect.classList.add("has-error");
+      groupError.textContent = t("fieldRequired");
+      groupError.style.display = "block";
+      hasError = true;
+    } else {
+      groupSelect.classList.remove("has-error");
+      groupError.style.display = "none";
+    }
+
     if (hasError) return false;
 
     try {
-      await editLink(
+      const updated = await editLink(
         state.data,
         link.id,
         { name: nameVal, url: urlVal, badge: badgeVal, hidden: hiddenVal },
         link.revision
       );
-      renderCategoryContent();
+      if (targetGroupId && targetGroupId !== link.groupId) {
+        await moveLink(state.data, link.id, targetGroupId, updated.revision);
+      }
+      await renderCategoryContent();
       return true;
     } catch (err) {
       if (err.code === "CONFLICT") {
@@ -4456,8 +4731,11 @@ export {
   createPinnedCard,
   renderPinnedShelf,
   renderGroups,
+  renderCategoryTabs,
   renderCategoryContent,
   switchCategory,
+  parseSearchHash,
+  clearLinkDragState,
   cycleEnvFilter,
   setEnvFilter,
   setShowHiddenBookmarks,

@@ -1,7 +1,290 @@
-import { describe, it } from "node:test";
+import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 import { handleCategoryKeydown } from "../src/newtab/keyboard.js";
+import {
+  loadWorkbenchData,
+  addGroup,
+  addLink,
+  _resetMemoryStore
+} from "../src/newtab/storage.js";
+
+// Lightweight DOM mock for testing app.js Goal 1 & Goal 4 interactions
+const elementsById = new Map();
+
+class MockClassList {
+  constructor() {
+    this._set = new Set();
+  }
+  add(...classes) {
+    classes.forEach((c) => c && this._set.add(c));
+  }
+  remove(...classes) {
+    classes.forEach((c) => this._set.delete(c));
+  }
+  toggle(c, force) {
+    if (force === undefined) {
+      if (this._set.has(c)) this._set.delete(c);
+      else this._set.add(c);
+    } else if (force) {
+      this._set.add(c);
+    } else {
+      this._set.delete(c);
+    }
+  }
+  contains(c) {
+    return this._set.has(c);
+  }
+  get value() {
+    return Array.from(this._set).join(" ");
+  }
+}
+
+function matchesSelector(el, selector) {
+  if (!el || !el.tagName) return false;
+  if (selector.includes(",")) {
+    return selector.split(",").map((s) => s.trim()).some((s) => matchesSelector(el, s));
+  }
+  if (selector.startsWith(".")) {
+    const parts = selector.slice(1).split(".");
+    return parts.every((cls) => el.classList.contains(cls));
+  }
+  if (selector.startsWith("#")) {
+    return el.id === selector.slice(1);
+  }
+  if (selector.startsWith("[") && selector.endsWith("]")) {
+    const inner = selector.slice(1, -1);
+    if (inner.includes("=")) {
+      const [attr, rawVal] = inner.split("=");
+      const val = rawVal.replace(/^["']|["']$/g, "");
+      if (attr.startsWith("data-")) {
+        const key = attr.slice(5).replace(/-([a-z])/g, (_, l) => l.toUpperCase());
+        return el.dataset[key] === val;
+      }
+      return el.getAttribute(attr) === val;
+    }
+    return el.getAttribute(inner) !== null;
+  }
+  return el.tagName.toLowerCase() === selector.toLowerCase();
+}
+
+class MockElement {
+  constructor(tagName) {
+    this.tagName = String(tagName || "div").toUpperCase();
+    this.children = [];
+    this.childNodes = [];
+    this.attributes = new Map();
+    this.dataset = {};
+    this.classList = new MockClassList();
+    this.style = {};
+    this.eventListeners = {};
+    this._textContent = "";
+    this._innerHTML = "";
+    this._id = "";
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.parentNode = null;
+  }
+  get id() { return this._id; }
+  set id(val) {
+    this._id = String(val);
+    if (this._id) elementsById.set(this._id, this);
+  }
+  get className() { return this.classList.value; }
+  set className(val) {
+    this.classList._set.clear();
+    String(val || "").split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+  }
+  get textContent() {
+    if (this.childNodes.length > 0) {
+      return this.childNodes.map((n) => n.textContent || "").join("");
+    }
+    return this._textContent;
+  }
+  set textContent(val) {
+    this._textContent = String(val ?? "");
+    this.children = [];
+    this.childNodes = [];
+  }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(val) {
+    this._innerHTML = String(val ?? "");
+    if (val === "") {
+      this.children = [];
+      this.childNodes = [];
+      this._textContent = "";
+    }
+  }
+  setAttribute(k, v) {
+    this.attributes.set(k, String(v));
+    if (k === "id") this.id = String(v);
+  }
+  getAttribute(k) { return this.attributes.get(k) ?? null; }
+  removeAttribute(k) { this.attributes.delete(k); }
+  appendChild(child) {
+    if (child) {
+      if (child.nodeType !== 3) this.children.push(child);
+      this.childNodes.push(child);
+      child.parentNode = this;
+      if (child.id) elementsById.set(child.id, child);
+    }
+    return child;
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this.childNodes = [];
+    this._textContent = "";
+    nodes.forEach((n) => this.appendChild(n));
+  }
+  remove() {
+    if (this.parentNode) {
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx !== -1) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+  }
+  contains(target) {
+    if (target === this) return true;
+    return this.children.some((c) => c === target || c.contains?.(target));
+  }
+  addEventListener(type, fn) {
+    if (!this.eventListeners[type]) this.eventListeners[type] = [];
+    this.eventListeners[type].push(fn);
+  }
+  async dispatchEvent(event) {
+    if (!event.target) event.target = this;
+    if (!event.preventDefault) event.preventDefault = function () { this.defaultPrevented = true; };
+    if (!event.stopPropagation) event.stopPropagation = function () { this._propagationStopped = true; };
+    const list = this.eventListeners[event.type] || [];
+    for (const fn of list) {
+      await fn.call(this, event);
+      if (event._propagationStopped) break;
+    }
+    return !event.defaultPrevented;
+  }
+  focus() { global.document.activeElement = this; }
+  select() {}
+  scrollIntoView() {}
+  closest(sel) {
+    let curr = this;
+    while (curr) {
+      if (matchesSelector(curr, sel)) return curr;
+      curr = curr.parentNode;
+    }
+    return null;
+  }
+  querySelector(sel) {
+    const all = this.querySelectorAll(sel);
+    return all.length > 0 ? all[0] : null;
+  }
+  querySelectorAll(sel) {
+    const results = [];
+    const walk = (node) => {
+      for (const child of node.children || []) {
+        if (matchesSelector(child, sel)) results.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return results;
+  }
+}
+
+global.document = {
+  activeElement: null,
+  body: new MockElement("body"),
+  documentElement: new MockElement("html"),
+  createElement: (tag) => new MockElement(tag),
+  createElementNS: (_ns, tag) => new MockElement(tag),
+  createTextNode: (text) => ({ textContent: String(text), nodeType: 3 }),
+  getElementById: (id) => elementsById.get(id) || null,
+  querySelector: (sel) => {
+    for (const el of elementsById.values()) {
+      if (matchesSelector(el, sel)) return el;
+      const found = el.querySelector(sel);
+      if (found) return found;
+    }
+    return null;
+  },
+  querySelectorAll: (sel) => {
+    const seen = new Set();
+    const list = [];
+    for (const el of elementsById.values()) {
+      if (matchesSelector(el, sel) && !seen.has(el)) {
+        seen.add(el);
+        list.push(el);
+      }
+      for (const child of el.querySelectorAll(sel)) {
+        if (!seen.has(child)) {
+          seen.add(child);
+          list.push(child);
+        }
+      }
+    }
+    return list;
+  },
+  addEventListener: () => {}
+};
+
+global.window = {
+  location: { href: "chrome://newtab", hash: "" },
+  open: () => {},
+  addEventListener: () => {}
+};
+
+const appRuntimeMessageListeners = [];
+global.chrome = {
+  tabs: { create: () => {} },
+  runtime: {
+    onMessage: {
+      addListener: (fn) => appRuntimeMessageListeners.push(fn)
+    }
+  }
+};
+
+function setupAppDomContainers() {
+  elementsById.clear();
+  for (const id of [
+    "categoryTabs",
+    "addCategoryBtn",
+    "activeCatTitle",
+    "catStatsLabel",
+    "catAdminButtons",
+    "deleteCatBtn",
+    "groupGrid",
+    "categoryEmptyState",
+    "envFilterEmptyState",
+    "pinnedShelf",
+    "pinnedGrid",
+    "pinnedShelfCount",
+    "pinnedEmptyState",
+    "modalContainer",
+    "a11yAnnouncer",
+    "searchOverlay",
+    "searchInput",
+    "searchResultsListbox",
+    "searchEmptyState",
+    "searchSectionLabel",
+    "openSearchBtn"
+  ]) {
+    const el = new MockElement("div");
+    el.id = id;
+  }
+}
+
+const {
+  state,
+  elements,
+  createGroupCard,
+  createLinkItem,
+  renderCategoryTabs,
+  renderGroups,
+  openEditLinkModal,
+  parseSearchHash,
+  clearLinkDragState,
+  initWorkbench
+} = await import("../src/newtab/app.js");
 
 // Mock a lightweight DOM environment for verifying interaction mechanics
 function createMockTabElement(id, name) {
@@ -169,5 +452,179 @@ describe("Bookmark Organizer - DOM Interactions & Sanitization", () => {
     const mockElement = { textContent: "" };
     mockElement.textContent = maliciousInput;
     assert.equal(mockElement.textContent, maliciousInput);
+  });
+
+  it("Goal 1: parseSearchHash extracts initialQuery from #search and #search=<encoded>", () => {
+    assert.equal(parseSearchHash("#search"), "");
+    assert.equal(parseSearchHash("#search=github%20actions"), "github actions");
+    assert.equal(parseSearchHash("#export"), null);
+    assert.equal(parseSearchHash(""), null);
+  });
+
+  describe("Goal 4: Bookmark Drag-and-Drop, Cross-Tab Hover Switch & Edit Modal Group Selector", () => {
+    beforeEach(() => {
+      _resetMemoryStore();
+      setupAppDomContainers();
+      clearLinkDragState();
+      state.isManageMode = false;
+      state.envFilter = "ALL";
+      state.showHiddenBookmarks = false;
+    });
+
+    function createDataTransferMock() {
+      const store = {};
+      return {
+        effectAllowed: "",
+        dropEffect: "",
+        get types() {
+          return Object.keys(store);
+        },
+        setData(k, v) {
+          store[k] = String(v);
+        },
+        getData(k) {
+          return store[k] || "";
+        }
+      };
+    }
+
+    it("requires Shift in normal mode, allows Shift+drag to an empty group, and allows drag in Manage Mode", async () => {
+      const data = await loadWorkbenchData();
+      const catId = data.categories[0].id;
+      const g1 = await addGroup(data, catId, "Group One");
+      const gEmpty = await addGroup(data, catId, "Empty Target Group");
+      const link = await addLink(data, g1.id, {
+        name: "API Docs",
+        url: "https://api.example.com",
+        badge: "DEV"
+      });
+      state.data = data;
+
+      await renderGroups();
+      const cards = elements.groupGrid.querySelectorAll(".group-card");
+      assert.equal(cards.length, 2);
+
+      const sourceCard = cards[0];
+      const emptyTargetCard = cards[1];
+      const linkItem = sourceCard.querySelector(".link-item");
+      assert.equal(sourceCard.querySelector(".link-drag-handle"), null, "No drag handle in normal mode");
+
+      // 1. Drag in normal mode WITHOUT Shift does NOT start bookmark drag
+      const dtNoShift = createDataTransferMock();
+      await linkItem.dispatchEvent({ type: "dragstart", shiftKey: false, dataTransfer: dtNoShift });
+      assert.equal(linkItem.classList.contains("is-dragging-link"), false);
+      const dragOverNoShift = { type: "dragover", dataTransfer: dtNoShift };
+      await emptyTargetCard.dispatchEvent(dragOverNoShift);
+      assert.notEqual(dragOverNoShift.defaultPrevented, true);
+
+      // 2. Drag in normal mode WITH Shift DOES move link into empty group
+      const dtShift = createDataTransferMock();
+      await linkItem.dispatchEvent({ type: "dragstart", shiftKey: true, dataTransfer: dtShift });
+      assert.equal(linkItem.classList.contains("is-dragging-link"), true);
+
+      const dragOverShift = { type: "dragover", dataTransfer: dtShift };
+      await emptyTargetCard.dispatchEvent(dragOverShift);
+      assert.equal(dragOverShift.defaultPrevented, true);
+      assert.equal(emptyTargetCard.classList.contains("link-drop-target"), true);
+
+      await emptyTargetCard.dispatchEvent({ type: "drop", dataTransfer: dtShift });
+      assert.equal(state.data.links.find((l) => l.id === link.id).groupId, gEmpty.id);
+
+      // 3. Manage Mode displays .link-drag-handle and allows dragging without Shift
+      state.isManageMode = true;
+      await renderGroups();
+      const manageCards = elements.groupGrid.querySelectorAll(".group-card");
+      const targetBackCard = manageCards[0];
+      const currentCard = manageCards[1];
+      const manageLinkItem = currentCard.querySelector(".link-item");
+      assert.ok(manageLinkItem.querySelector(".link-drag-handle"), "Manage mode must show .link-drag-handle");
+
+      const dtManage = createDataTransferMock();
+      await manageLinkItem.dispatchEvent({ type: "dragstart", shiftKey: false, dataTransfer: dtManage });
+      assert.equal(manageLinkItem.classList.contains("is-dragging-link"), true);
+
+      await targetBackCard.dispatchEvent({ type: "dragover", dataTransfer: dtManage });
+      assert.equal(targetBackCard.classList.contains("link-drop-target"), true);
+      await targetBackCard.dispatchEvent({ type: "drop", dataTransfer: dtManage });
+      assert.equal(state.data.links.find((l) => l.id === link.id).groupId, g1.id);
+    });
+
+    it("cross-tab hover auto-switches active tab after ~350ms while dragging a bookmark", async () => {
+      const data = await loadWorkbenchData();
+      const cat1 = data.categories[0].id;
+      const cat2 = data.categories[1].id;
+      const g1 = await addGroup(data, cat1, "Cat1 Group");
+      const g2 = await addGroup(data, cat2, "Cat2 Group");
+      const link = await addLink(data, g1.id, { name: "Cross Tab Link", url: "https://cross.example.com" });
+      state.data = data;
+      state.isManageMode = true;
+
+      renderCategoryTabs();
+      await renderGroups();
+
+      const tabs = elements.categoryTabs.querySelectorAll(".category-tab");
+      const secondTab = tabs[1];
+      const linkItem = elements.groupGrid.querySelector(".link-item");
+
+      const dt = createDataTransferMock();
+      await linkItem.dispatchEvent({ type: "dragstart", shiftKey: false, dataTransfer: dt });
+
+      const dragOverTab = { type: "dragover", dataTransfer: dt };
+      await secondTab.dispatchEvent(dragOverTab);
+      assert.equal(dragOverTab.defaultPrevented, true);
+      assert.equal(secondTab.classList.contains("tab-drop-hover"), true);
+      assert.equal(state.data.activeCategoryId, cat1, "Must not switch immediately before 350ms");
+
+      // Wait ~400ms for 350ms hover timer
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(state.data.activeCategoryId, cat2, "Must auto-switch to hovered tab after 350ms");
+
+      const cat2Card = elements.groupGrid.querySelector(".group-card");
+      assert.ok(cat2Card);
+      assert.equal(cat2Card.dataset.groupId, g2.id);
+
+      await cat2Card.dispatchEvent({ type: "drop", dataTransfer: dt });
+      assert.equal(state.data.links.find((l) => l.id === link.id).groupId, g2.id);
+    });
+
+    it("openEditLinkModal renders cascading Workspace Tab & Group selects and moves link on save", async () => {
+      const data = await loadWorkbenchData();
+      const cat1 = data.categories[0].id;
+      const cat2 = data.categories[1].id;
+      const g1 = await addGroup(data, cat1, "Origin Group");
+      const g2 = await addGroup(data, cat2, "Destination Group");
+      const link = await addLink(data, g1.id, {
+        name: "Original Name",
+        url: "https://orig.example.com",
+        badge: "DEV"
+      });
+      state.data = data;
+
+      openEditLinkModal(link);
+      const modal = elements.modalContainer;
+      const catSelect = modal.querySelector("#editLinkCategorySelect");
+      const grpSelect = modal.querySelector("#editLinkGroupSelect");
+      const nameInput = modal.querySelector("#editLinkName");
+      const confirmBtn = modal.querySelector(".btn-primary");
+
+      assert.ok(catSelect, "Workspace Tab select must exist in Edit Link modal");
+      assert.ok(grpSelect, "Group select must exist in Edit Link modal");
+      assert.equal(catSelect.value, cat1);
+      assert.equal(grpSelect.value, g1.id);
+
+      // Switch Workspace Tab to cat2 -> cascades group options to g2
+      catSelect.value = cat2;
+      await catSelect.dispatchEvent({ type: "change" });
+      assert.equal(grpSelect.value, g2.id);
+
+      nameInput.value = "Updated & Moved";
+      await confirmBtn.dispatchEvent({ type: "click" });
+
+      const reloaded = await loadWorkbenchData();
+      const updated = reloaded.links.find((l) => l.id === link.id);
+      assert.equal(updated.name, "Updated & Moved");
+      assert.equal(updated.groupId, g2.id);
+      assert.equal(updated.revision, 3, "editLink (rev 2) + moveLink (rev 3)");
+    });
   });
 });

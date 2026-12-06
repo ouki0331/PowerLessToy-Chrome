@@ -10,7 +10,8 @@ import {
   isBookmarkOrganizerUrl,
   handleTriggerOverlay,
   executeInjectionWithRetry,
-  fallbackToNewtabSearch
+  fallbackToNewtabSearch,
+  findExistingWorkbenchTab
 } from "../src/background/index.js";
 import { buildTarget } from "../scripts/build-extension.js";
 
@@ -514,5 +515,145 @@ describe("Background Dispatch & Service Worker Stability (v0.4.1 Fixes)", () => 
 
     assert.equal(firefoxManifest.background.service_worker, undefined, "Firefox manifest must NOT contain service_worker");
     assert.deepEqual(firefoxManifest.background.scripts, ["src/background/index.js"]);
+  });
+
+  it("Goal 1: findExistingWorkbenchTab finds Bookmark Organizer tab in current window or across windows", async () => {
+    const newTabUrl = "chrome-extension://mock-id/src/newtab/index.html";
+    globalThis.chrome.tabs.query = async (queryInfo) => {
+      if (queryInfo?.currentWindow) {
+        return [{ id: 101, url: "https://example.com" }];
+      }
+      return [
+        { id: 101, url: "https://example.com", windowId: 1 },
+        { id: 303, url: `${newTabUrl}#search`, windowId: 2 }
+      ];
+    };
+
+    const foundCrossWindow = await findExistingWorkbenchTab();
+    assert.ok(foundCrossWindow);
+    assert.equal(foundCrossWindow.id, 303);
+
+    globalThis.chrome.tabs.query = async () => [{ id: 101, url: "https://example.com" }];
+    const notFound = await findExistingWorkbenchTab();
+    assert.equal(notFound, null);
+  });
+
+  it("Goal 1: fallbackToNewtabSearch reuses existing Bookmark Organizer tab instead of creating a duplicate", async () => {
+    const updatedTabs = [];
+    const focusedWindows = [];
+    const existingTab = {
+      id: 404,
+      windowId: 7,
+      url: "chrome-extension://mock-id/src/newtab/index.html"
+    };
+
+    globalThis.chrome.windows = {
+      update: async (winId, opts) => {
+        focusedWindows.push({ winId, opts });
+        return { id: winId };
+      }
+    };
+    globalThis.chrome.tabs.query = async () => [existingTab];
+    globalThis.chrome.tabs.update = async (tabId, opts) => {
+      updatedTabs.push({ tabId, opts });
+      return { id: tabId, ...opts };
+    };
+
+    const result = await fallbackToNewtabSearch("prod logs");
+
+    assert.equal(result.id, 404);
+    assert.equal(createdTabs.length, 0, "Must NOT create a duplicate tab when one already exists");
+    assert.equal(focusedWindows.length, 1);
+    assert.equal(focusedWindows[0].winId, 7);
+    assert.equal(updatedTabs.length, 1);
+    assert.deepEqual(updatedTabs[0], { tabId: 404, opts: { active: true } });
+    assert.equal(sentMessages.length, 1);
+    assert.deepEqual(sentMessages[0], {
+      tabId: 404,
+      msg: { type: "OPEN_BOOKMARK_SEARCH", initialQuery: "prod logs" }
+    });
+  });
+
+  it("Goal 1: fallbackToNewtabSearch updates existing tab hash when sendMessage fails (e.g., discarded tab)", async () => {
+    const updatedTabs = [];
+    const existingTab = {
+      id: 505,
+      windowId: 9,
+      url: "chrome-extension://mock-id/src/newtab/index.html"
+    };
+
+    globalThis.chrome.tabs.query = async () => [existingTab];
+    globalThis.chrome.tabs.update = async (tabId, opts) => {
+      updatedTabs.push({ tabId, opts });
+      return { id: tabId, ...opts };
+    };
+    globalThis.chrome.tabs.sendMessage = async () => {
+      throw new Error("Receiving end does not exist");
+    };
+
+    const result = await fallbackToNewtabSearch("staging");
+
+    assert.equal(result.id, 505);
+    assert.equal(createdTabs.length, 0, "Must still reuse existing tab without creating a duplicate");
+    assert.equal(updatedTabs.length, 2);
+    assert.equal(
+      updatedTabs[1].opts.url,
+      "chrome-extension://mock-id/src/newtab/index.html#search=staging"
+    );
+    assert.equal(updatedTabs[1].opts.active, true);
+  });
+
+  it("Goal 1: OPEN_WORKBENCH reuses existing Bookmark Organizer tab when present", async () => {
+    const listeners = [];
+    const updatedTabs = [];
+    const created = [];
+    globalThis.chrome = {
+      runtime: {
+        getURL: (p) => `chrome-extension://mock-id/${p}`,
+        onMessage: { addListener: (fn) => listeners.push(fn) },
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} }
+      },
+      tabs: {
+        query: async () => [{ id: 606, windowId: 3, url: "chrome-extension://mock-id/src/newtab/index.html" }],
+        update: async (tabId, opts) => {
+          updatedTabs.push({ tabId, opts });
+          return { id: tabId, ...opts };
+        },
+        create: async (opts) => {
+          created.push(opts);
+          return { id: 607, ...opts };
+        }
+      },
+      windows: {
+        update: async () => ({})
+      }
+    };
+
+    // Import fresh module copy with query string to bind listener on our mock chrome
+    const freshBg = await import(`../src/background/index.js?test=${Date.now()}`);
+    assert.equal(typeof freshBg.findExistingWorkbenchTab, "function");
+    assert.equal(listeners.length, 1);
+
+    await new Promise((resolve) => {
+      const keepOpen = listeners[0](
+        { type: "OPEN_WORKBENCH", hash: "#export" },
+        {},
+        (resp) => {
+          assert.equal(resp.success, true);
+          resolve();
+        }
+      );
+      assert.equal(keepOpen, true);
+    });
+
+    assert.equal(created.length, 0, "OPEN_WORKBENCH must reuse existing tab");
+    assert.equal(updatedTabs.length, 1);
+    assert.equal(updatedTabs[0].tabId, 606);
+    assert.equal(updatedTabs[0].opts.active, true);
+    assert.equal(
+      updatedTabs[0].opts.url,
+      "chrome-extension://mock-id/src/newtab/index.html#export"
+    );
   });
 });

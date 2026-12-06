@@ -12,7 +12,9 @@
 
 import {
   loadWorkbenchData,
+  addGroup,
   addLink,
+  findGroupByNameInCategory,
   getLinkMetricsMap,
   getGroupMetricsMap
 } from "../newtab/storage.js";
@@ -143,7 +145,35 @@ export async function getShortcutBindingStatus() {
 }
 
 /**
+ * Find an existing Bookmark Organizer tab (preferring current window, then any window).
+ */
+export async function findExistingWorkbenchTab() {
+  if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") {
+    return null;
+  }
+
+  try {
+    const currentWinTabs = await chrome.tabs.query({ currentWindow: true });
+    if (Array.isArray(currentWinTabs)) {
+      const match = currentWinTabs.find((tab) => tab && isBookmarkOrganizerUrl(tab.url));
+      if (match) return match;
+    }
+  } catch {}
+
+  try {
+    const allTabs = await chrome.tabs.query({});
+    if (Array.isArray(allTabs)) {
+      const match = allTabs.find((tab) => tab && isBookmarkOrganizerUrl(tab.url));
+      if (match) return match;
+    }
+  } catch {}
+
+  return null;
+}
+
+/**
  * Fallback to opening Bookmark Organizer new tab page with search overlay.
+ * Reuses an existing Bookmark Organizer tab if one is already open.
  * Logs structured diagnostic warning without recording sensitive data.
  */
 export async function fallbackToNewtabSearch(initialQuery = "", warnInfo = null) {
@@ -153,10 +183,34 @@ export async function fallbackToNewtabSearch(initialQuery = "", warnInfo = null)
     );
   }
   const queryParam = initialQuery ? `search=${encodeURIComponent(initialQuery)}` : "search";
+  const targetUrl = chrome.runtime.getURL(`src/newtab/index.html#${queryParam}`);
+
   try {
-    return await chrome.tabs.create({
-      url: chrome.runtime.getURL(`src/newtab/index.html#${queryParam}`)
-    });
+    const existingTab = await findExistingWorkbenchTab();
+    if (existingTab && existingTab.id != null) {
+      if (existingTab.windowId != null && chrome.windows?.update) {
+        await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
+      }
+      if (typeof chrome.tabs?.update === "function") {
+        await chrome.tabs.update(existingTab.id, { active: true });
+      }
+      try {
+        const res = await chrome.tabs.sendMessage(existingTab.id, {
+          type: "OPEN_BOOKMARK_SEARCH",
+          initialQuery
+        });
+        if (res?.success) {
+          return existingTab;
+        }
+      } catch {}
+
+      if (typeof chrome.tabs?.update === "function") {
+        await chrome.tabs.update(existingTab.id, { url: targetUrl, active: true });
+      }
+      return existingTab;
+    }
+
+    return await chrome.tabs.create({ url: targetUrl });
   } catch (err) {
     console.warn("[Bookmark Organizer] Failed to open fallback new tab:", err);
   }
@@ -379,12 +433,49 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       (async () => {
         try {
           const data = await loadWorkbenchData();
-          const newLink = await addLink(data, message.groupId, {
+          let resolvedGroupId = message.groupId;
+          let createdGroup = null;
+
+          const hasValidGroupId =
+            Boolean(resolvedGroupId) &&
+            Array.isArray(data.groups) &&
+            data.groups.some((g) => g && g.id === resolvedGroupId);
+
+          if (!hasValidGroupId) {
+            const trimmedGroupName = String(message.groupName || "").trim();
+            if (!trimmedGroupName) {
+              throw new Error("Group ID or Group Name is required");
+            }
+            const targetCategoryId =
+              message.categoryId || data.activeCategoryId || data.categories?.[0]?.id;
+            if (!targetCategoryId) {
+              throw new Error("No target workspace category available");
+            }
+
+            const existingGroup = findGroupByNameInCategory(
+              data,
+              targetCategoryId,
+              trimmedGroupName
+            );
+            if (existingGroup) {
+              resolvedGroupId = existingGroup.id;
+            } else {
+              createdGroup = await addGroup(data, targetCategoryId, trimmedGroupName);
+              resolvedGroupId = createdGroup.id;
+            }
+          }
+
+          const newLink = await addLink(data, resolvedGroupId, {
             name: message.name,
             url: message.url,
             badge: message.badge || ""
           });
-          sendResponse({ success: true, link: newLink });
+          sendResponse({
+            success: true,
+            link: newLink,
+            groupId: resolvedGroupId,
+            createdGroup
+          });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
         }
@@ -419,10 +510,30 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
 
     if (message.type === "OPEN_WORKBENCH") {
-      const url = chrome.runtime.getURL(`src/newtab/index.html${message.hash || ""}`);
-      chrome.tabs.create({ url });
-      sendResponse({ success: true });
-      return;
+      (async () => {
+        try {
+          const targetUrl = chrome.runtime.getURL(`src/newtab/index.html${message.hash || ""}`);
+          const existingTab = await findExistingWorkbenchTab();
+          if (existingTab && existingTab.id != null) {
+            if (existingTab.windowId != null && chrome.windows?.update) {
+              await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
+            }
+            if (typeof chrome.tabs?.update === "function") {
+              const updateOpts = { active: true };
+              if (message.hash) {
+                updateOpts.url = targetUrl;
+              }
+              await chrome.tabs.update(existingTab.id, updateOpts);
+            }
+          } else {
+            await chrome.tabs.create({ url: targetUrl });
+          }
+          sendResponse({ success: true });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
     }
 
     // --- Dictionary Endpoints ---

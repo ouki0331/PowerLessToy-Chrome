@@ -92,8 +92,9 @@
     };
   }
 
-  function filterGroupsForCombobox(data, query = "", recentGroupMetrics = new Map()) {
+  function filterGroupsForCombobox(data, query = "", recentGroupMetrics = new Map(), options = {}) {
     if (!data || !Array.isArray(data.groups)) return [];
+    const categoryIdFilter = options?.categoryId || "";
     const categories = data.categories || [];
     const catMap = new Map(categories.map((c) => [c.id, c]));
     const links = data.links || [];
@@ -111,6 +112,7 @@
     const results = [];
     for (const group of data.groups) {
       if (!group) continue;
+      if (categoryIdFilter && group.categoryId !== categoryIdFilter) continue;
       const category = catMap.get(group.categoryId);
       const groupLinks = linksByGroup.get(group.id) || [];
       const linkCount = groupLinks.length;
@@ -143,6 +145,17 @@
 
     results.sort((a, b) => (b.lastUsedAt - a.lastUsedAt) || (b.usageCount - a.usageCount) || a.name.localeCompare(b.name));
     return results;
+  }
+
+  function findGroupByNameInCategory(data, categoryId, name) {
+    if (!data || !Array.isArray(data.groups) || !categoryId) return null;
+    const normalized = String(name || "").trim().toLowerCase();
+    if (!normalized) return null;
+    return (
+      data.groups.find(
+        (g) => g && g.categoryId === categoryId && String(g.name || "").trim().toLowerCase() === normalized
+      ) || null
+    );
   }
 
   // SVG Icons
@@ -194,8 +207,14 @@
       captureRevertUrl: "Use Original URL",
       captureCleanUrl: "Use Cleaned URL",
       captureCleanedBadge: "Cleaned",
+      captureWorkspaceLabel: "Workspace Tab",
       captureGroupLabel: "Target Group",
-      captureGroupPlaceholder: "Search group by name, tab, or existing link...",
+      captureGroupPlaceholder: "Select or type a group name...",
+      captureCreateGroupOption: (name) => `+ Create group "${name}"`,
+      captureWillCreateGroupHint: (name, tabName) =>
+        `New group "${name}" will be created in "${tabName}".`,
+      captureEnterGroupNameHint: "Please select or enter a group name",
+      captureNoGroupsInTabHint: "No groups in this tab yet. Type a name to create one.",
       captureSelectGroupHint: "Please select a target group from the list",
       captureNoGroupsCreated: "No groups created yet.",
       captureNoGroupsCreatedHint: "No groups created yet. Please create a group in Bookmark Manager first.",
@@ -241,8 +260,14 @@
       captureRevertUrl: "元のURLを使用",
       captureCleanUrl: "短縮URLを使用",
       captureCleanedBadge: "パラメータ除去済",
+      captureWorkspaceLabel: "ワークスペースタブ",
       captureGroupLabel: "保存先グループ",
-      captureGroupPlaceholder: "グループ名、タブ、リンクで検索...",
+      captureGroupPlaceholder: "グループ名を選択または入力...",
+      captureCreateGroupOption: (name) => `+ 新規グループ「${name}」を作成`,
+      captureWillCreateGroupHint: (name, tabName) =>
+        `「${tabName}」に新しいグループ「${name}」を作成します。`,
+      captureEnterGroupNameHint: "グループを選択するか、新しいグループ名を入力してください",
+      captureNoGroupsInTabHint: "このタブにはまだグループがありません。グループ名を入力して作成できます。",
       captureSelectGroupHint: "リストから保存先グループを選択してください",
       captureNoGroupsCreated: "グループがまだ作成されていません。",
       captureNoGroupsCreatedHint: "グループがまだ作成されていません。先にブックマークマネージャーで作成してください。",
@@ -283,7 +308,9 @@
       originalUrl: "",
       cleanedUrl: "",
       isCleaned: false,
+      selectedCategoryId: "",
       selectedGroupId: "",
+      newGroupName: "",
       selectedTag: "",
       duplicate: null
     }
@@ -909,6 +936,14 @@
       color: var(--primary);
     }
 
+    .pt-combobox-item-create {
+      font-weight: 600;
+      color: var(--primary);
+      border-top: 1px solid var(--border-subtle);
+      margin-top: 2px;
+      padding-top: 8px;
+    }
+
     .pt-combobox-cat {
       font-size: 11px;
       color: var(--text-muted);
@@ -917,6 +952,12 @@
     .pt-hint-error {
       font-size: 11.5px;
       color: var(--danger);
+      margin-top: 3px;
+    }
+
+    .pt-hint-info {
+      font-size: 11.5px;
+      color: var(--primary);
       margin-top: 3px;
     }
 
@@ -1078,6 +1119,11 @@
         </div>
 
         <div class="pt-form-group">
+          <label class="pt-form-label" id="labelCategory" for="captureCategorySelect"></label>
+          <select id="captureCategorySelect" class="pt-form-input"></select>
+        </div>
+
+        <div class="pt-form-group">
           <label class="pt-form-label" id="labelGroup"></label>
           <div class="pt-combobox-wrapper">
             <input type="text" id="captureGroupInput" class="pt-form-input pt-combobox-input" autocomplete="off" />
@@ -1087,6 +1133,7 @@
             <input type="hidden" id="captureGroupId" value="" />
             <div id="groupSuggestions" class="pt-group-suggestions" style="display: none;"></div>
           </div>
+          <p id="groupCreateHint" class="pt-hint-info" style="display: none;"></p>
           <p id="groupError" class="pt-hint-error" style="display: none;"></p>
         </div>
 
@@ -1145,11 +1192,14 @@
     captureUrlInput: container.querySelector("#captureUrlInput"),
     cleanStatus: container.querySelector("#cleanStatus"),
     cleanStatusText: container.querySelector("#cleanStatusText"),
+    labelCategory: container.querySelector("#labelCategory"),
+    captureCategorySelect: container.querySelector("#captureCategorySelect"),
     labelGroup: container.querySelector("#labelGroup"),
     captureGroupInput: container.querySelector("#captureGroupInput"),
     captureGroupToggleBtn: container.querySelector("#captureGroupToggleBtn"),
     captureGroupId: container.querySelector("#captureGroupId"),
     groupSuggestions: container.querySelector("#groupSuggestions"),
+    groupCreateHint: container.querySelector("#groupCreateHint"),
     groupError: container.querySelector("#groupError"),
     labelTag: container.querySelector("#labelTag"),
     tagChips: container.querySelector("#tagChips"),
@@ -1732,6 +1782,7 @@
     els.captureHeading.textContent = t.captureHeading;
     els.labelTitle.textContent = t.captureTitleLabel;
     els.labelUrl.textContent = t.captureUrlLabel;
+    els.labelCategory.textContent = t.captureWorkspaceLabel;
     els.labelGroup.textContent = t.captureGroupLabel;
     els.captureGroupInput.placeholder = t.captureGroupPlaceholder;
     els.labelTag.textContent = t.captureTagLabel;
@@ -1760,21 +1811,28 @@
       els.revertUrlBtn.style.display = "none";
     }
 
-    // Default Group: most recently used
-    const groups = filterGroupsForCombobox(state.data, "", state.groupMetrics);
-    if (groups.length > 0) {
-      const def = groups[0];
-      els.captureGroupId.value = def.id;
-      els.captureGroupInput.value = `${def.name} (${def.categoryName})`;
-      state.capture.selectedGroupId = def.id;
-      els.groupError.style.display = "none";
-    } else {
-      els.captureGroupId.value = "";
-      els.captureGroupInput.value = "";
-      state.capture.selectedGroupId = "";
-      els.groupError.textContent = t.captureNoGroupsCreatedHint;
-      els.groupError.style.display = "block";
-    }
+    // Populate Workspace Tab <select>
+    const categories = state.data?.categories || [];
+    els.captureCategorySelect.replaceChildren();
+    categories.forEach((cat) => {
+      const opt = document.createElement("option");
+      opt.value = cat.id;
+      opt.textContent = cat.name;
+      els.captureCategorySelect.appendChild(opt);
+    });
+
+    const allGroups = filterGroupsForCombobox(state.data, "", state.groupMetrics);
+    const hasRecentGroupCat =
+      allGroups.length > 0 && categories.some((c) => c.id === allGroups[0].categoryId);
+    const defaultCategoryId = hasRecentGroupCat
+      ? allGroups[0].categoryId
+      : (state.data?.activeCategoryId && categories.some((c) => c.id === state.data.activeCategoryId)
+          ? state.data.activeCategoryId
+          : (categories[0]?.id || ""));
+
+    state.capture.selectedCategoryId = defaultCategoryId;
+    els.captureCategorySelect.value = defaultCategoryId;
+    applyDefaultGroupForCategory(defaultCategoryId);
 
     // Tags default
     state.capture.selectedTag = "";
@@ -1783,6 +1841,26 @@
 
     checkDuplicate(els.captureUrlInput.value);
     els.captureTitleInput.focus();
+  }
+
+  function applyDefaultGroupForCategory(categoryId) {
+    const groupsInCat = filterGroupsForCombobox(state.data, "", state.groupMetrics, { categoryId });
+    if (groupsInCat.length > 0) {
+      const def = groupsInCat[0];
+      els.captureGroupId.value = def.id;
+      els.captureGroupInput.value = def.name;
+      state.capture.selectedGroupId = def.id;
+      state.capture.newGroupName = "";
+      els.groupError.style.display = "none";
+      if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
+    } else {
+      els.captureGroupId.value = "";
+      els.captureGroupInput.value = "";
+      state.capture.selectedGroupId = "";
+      state.capture.newGroupName = "";
+      els.groupError.style.display = "none";
+      if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
+    }
   }
 
   function checkDuplicate(url) {
@@ -1802,16 +1880,8 @@
   function validateCaptureSavable() {
     const hasTitle = Boolean(els.captureTitleInput.value.trim());
     const hasUrl = Boolean(els.captureUrlInput.value.trim());
-    const hasGroup = Boolean(state.capture.selectedGroupId);
+    const hasGroup = Boolean(state.capture.selectedGroupId || state.capture.newGroupName);
     const hasDup = Boolean(state.capture.duplicate);
-
-    if (!hasGroup && (!state.data?.groups || state.data.groups.length === 0)) {
-      els.groupError.textContent = getI18n().captureNoGroupsCreatedHint;
-      els.groupError.style.display = "block";
-    } else if (!hasGroup && els.captureGroupInput.value.trim()) {
-      els.groupError.textContent = getI18n().captureSelectGroupHint;
-      els.groupError.style.display = "block";
-    }
 
     els.saveCaptureBtn.disabled = !hasTitle || !hasUrl || !hasGroup || hasDup;
   }
@@ -1819,43 +1889,37 @@
   function renderGroupSuggestions(query) {
     els.groupSuggestions.replaceChildren();
 
-    if (!state.data?.groups || state.data.groups.length === 0) {
-      state.comboboxMatches = [];
-      state.comboboxHighlightedIndex = -1;
-      const emptyDiv = document.createElement("div");
-      emptyDiv.className = "pt-combobox-empty";
-      const textDiv = document.createElement("div");
-      textDiv.textContent = getI18n().captureNoGroupsCreated;
-      const createBtn = document.createElement("button");
-      createBtn.type = "button";
-      createBtn.className = "pt-combobox-create-btn";
-      createBtn.textContent = getI18n().captureOpenWorkbenchToCreate;
-      createBtn.addEventListener("click", () => {
-        chrome.runtime.sendMessage({ type: "OPEN_WORKBENCH" });
-        closeOverlay();
-      });
-      emptyDiv.appendChild(textDiv);
-      emptyDiv.appendChild(createBtn);
-      els.groupSuggestions.appendChild(emptyDiv);
-      els.groupSuggestions.style.display = "block";
-      return;
-    }
+    const t = getI18n();
+    const categoryId = state.capture.selectedCategoryId;
+    const trimmedQuery = (query || "").trim();
+    const matches = filterGroupsForCombobox(state.data, trimmedQuery, state.groupMetrics, {
+      categoryId
+    });
+    const exactMatch = trimmedQuery
+      ? findGroupByNameInCategory(state.data, categoryId, trimmedQuery)
+      : null;
+    const showCreateOption = Boolean(trimmedQuery && !exactMatch);
 
-    const matches = filterGroupsForCombobox(state.data, query, state.groupMetrics);
-    state.comboboxMatches = matches;
+    const candidates = [...matches];
+    if (showCreateOption) {
+      candidates.push({ isCreateNew: true, name: trimmedQuery });
+    }
+    state.comboboxMatches = candidates;
     state.comboboxHighlightedIndex = -1;
 
-    if (matches.length === 0) {
+    if (candidates.length === 0) {
       const emptyDiv = document.createElement("div");
       emptyDiv.className = "pt-combobox-empty";
-      emptyDiv.textContent = getI18n().captureNoGroupsMatch;
+      const tabGroups = filterGroupsForCombobox(state.data, "", state.groupMetrics, { categoryId });
+      emptyDiv.textContent =
+        tabGroups.length === 0 ? t.captureNoGroupsInTabHint : t.captureNoGroupsMatch;
       els.groupSuggestions.appendChild(emptyDiv);
       els.groupSuggestions.style.display = "block";
       return;
     }
 
     els.groupSuggestions.style.display = "block";
-    matches.slice(0, 15).forEach((group) => {
+    matches.forEach((group) => {
       const row = document.createElement("div");
       row.className = "pt-combobox-item";
       if (group.id === state.capture.selectedGroupId) {
@@ -1873,34 +1937,103 @@
       });
       els.groupSuggestions.appendChild(row);
     });
+
+    if (showCreateOption) {
+      const createRow = document.createElement("div");
+      createRow.className = "pt-combobox-item pt-combobox-item-create";
+      const labelEl = document.createElement("span");
+      labelEl.textContent = t.captureCreateGroupOption(trimmedQuery);
+      createRow.appendChild(labelEl);
+      createRow.addEventListener("click", () => {
+        selectGroupCandidate({ isCreateNew: true, name: trimmedQuery });
+      });
+      els.groupSuggestions.appendChild(createRow);
+    }
   }
 
-  function selectGroupCandidate(group) {
-    els.captureGroupId.value = group.id;
-    els.captureGroupInput.value = `${group.name} (${group.categoryName})`;
-    state.capture.selectedGroupId = group.id;
+  function selectGroupCandidate(candidate) {
+    if (!candidate) return;
+    if (candidate.isCreateNew) {
+      els.captureGroupId.value = "";
+      els.captureGroupInput.value = candidate.name;
+      state.capture.selectedGroupId = "";
+      state.capture.newGroupName = candidate.name;
+      els.groupSuggestions.style.display = "none";
+      els.groupError.style.display = "none";
+      if (els.groupCreateHint) {
+        const catName =
+          (state.data?.categories || []).find((c) => c.id === state.capture.selectedCategoryId)?.name || "";
+        els.groupCreateHint.textContent = getI18n().captureWillCreateGroupHint(candidate.name, catName);
+        els.groupCreateHint.style.display = "block";
+      }
+      validateCaptureSavable();
+      return;
+    }
+
+    els.captureGroupId.value = candidate.id;
+    els.captureGroupInput.value = candidate.name;
+    state.capture.selectedGroupId = candidate.id;
+    state.capture.newGroupName = "";
     els.groupSuggestions.style.display = "none";
     els.groupError.style.display = "none";
+    if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
     validateCaptureSavable();
   }
 
-  // Group combobox input: typing clears selectedGroupId immediately
-  els.captureGroupInput.addEventListener("input", (e) => {
-    els.captureGroupId.value = "";
-    state.capture.selectedGroupId = "";
-    els.groupError.textContent = getI18n().captureSelectGroupHint;
-    els.groupError.style.display = "block";
+  els.captureCategorySelect.addEventListener("change", (e) => {
+    const newCatId = e.target.value;
+    state.capture.selectedCategoryId = newCatId;
+    applyDefaultGroupForCategory(newCatId);
+    if (els.groupSuggestions.style.display !== "none") {
+      renderGroupSuggestions("");
+    }
     validateCaptureSavable();
-    renderGroupSuggestions(e.target.value.trim());
+  });
+
+  // Group combobox input: matches existing group in tab or prepares auto-creation
+  els.captureGroupInput.addEventListener("input", (e) => {
+    const rawVal = e.target.value;
+    const trimmed = rawVal.trim();
+    const categoryId = state.capture.selectedCategoryId;
+    const exactMatch = trimmed ? findGroupByNameInCategory(state.data, categoryId, trimmed) : null;
+
+    if (exactMatch) {
+      els.captureGroupId.value = exactMatch.id;
+      state.capture.selectedGroupId = exactMatch.id;
+      state.capture.newGroupName = "";
+      els.groupError.style.display = "none";
+      if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
+    } else if (trimmed) {
+      els.captureGroupId.value = "";
+      state.capture.selectedGroupId = "";
+      state.capture.newGroupName = trimmed;
+      els.groupError.style.display = "none";
+      if (els.groupCreateHint) {
+        const catName = (state.data?.categories || []).find((c) => c.id === categoryId)?.name || "";
+        els.groupCreateHint.textContent = getI18n().captureWillCreateGroupHint(trimmed, catName);
+        els.groupCreateHint.style.display = "block";
+      }
+    } else {
+      els.captureGroupId.value = "";
+      state.capture.selectedGroupId = "";
+      state.capture.newGroupName = "";
+      els.groupError.textContent = getI18n().captureEnterGroupNameHint;
+      els.groupError.style.display = "block";
+      if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
+    }
+    validateCaptureSavable();
+    renderGroupSuggestions(trimmed);
   });
 
   els.captureGroupInput.addEventListener("focus", () => {
-    renderGroupSuggestions("");
+    const query = state.capture.selectedGroupId ? "" : els.captureGroupInput.value.trim();
+    renderGroupSuggestions(query);
   });
 
   els.captureGroupInput.addEventListener("click", () => {
     if (els.groupSuggestions.style.display === "none") {
-      renderGroupSuggestions("");
+      const query = state.capture.selectedGroupId ? "" : els.captureGroupInput.value.trim();
+      renderGroupSuggestions(query);
     }
   });
 
@@ -2006,9 +2139,11 @@
     const title = els.captureTitleInput.value.trim();
     const url = els.captureUrlInput.value.trim();
     const groupId = state.capture.selectedGroupId;
+    const groupName = state.capture.newGroupName || els.captureGroupInput.value.trim();
+    const categoryId = state.capture.selectedCategoryId;
     const badge = state.capture.selectedTag || els.customTagInput.value.trim();
 
-    if (!title || !url || !groupId) return;
+    if (!title || !url || (!groupId && !groupName)) return;
 
     try {
       els.saveCaptureBtn.disabled = true;
@@ -2017,10 +2152,18 @@
         name: title,
         url,
         groupId,
+        groupName,
+        categoryId,
         badge
       });
 
       if (resp?.success) {
+        if (resp.createdGroup && state.data?.groups) {
+          state.data.groups.push(resp.createdGroup);
+        }
+        if (resp.link && state.data?.links) {
+          state.data.links.push(resp.link);
+        }
         els.toastText.textContent = getI18n().captureSavedToast;
         els.toast.style.display = "flex";
         setTimeout(() => {

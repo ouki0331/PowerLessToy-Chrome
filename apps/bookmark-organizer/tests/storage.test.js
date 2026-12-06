@@ -12,6 +12,7 @@ import {
   deleteGroup,
   addLink,
   editLink,
+  moveLink,
   deleteLink,
   rawRead,
   rawWrite,
@@ -186,6 +187,57 @@ describe("Bookmark Organizer - Storage & Concurrency Logic", () => {
     assert.equal(rawAfter.groups[0].id, "valuable_group");
     assert.equal(rawAfter.categories.length, 0); // Not replaced with 3 seed categories!
     assert.notEqual(await rawRead("powerless_toy_migration_completed_v1"), true);
+  });
+
+  // =========================================================================
+  // Goal 4 Test: moveLink across groups/categories with revision checks
+  // =========================================================================
+  it("moves a link to another group atomically with optimistic revision lock", async () => {
+    const data = await loadWorkbenchData();
+    const cat1 = data.categories[0].id;
+    const cat2 = data.categories[1].id;
+
+    const grpSource = await addGroup(data, cat1, "Source Group");
+    const grpTargetEmpty = await addGroup(data, cat2, "Target Empty Group");
+    const link = await addLink(data, grpSource.id, {
+      name: "Movable Link",
+      url: "https://move.example.com",
+      badge: "DEV"
+    });
+    assert.equal(link.revision, 1);
+
+    // Same-group move is idempotent and does not increment revision
+    const sameRes = await moveLink(data, link.id, grpSource.id, 1);
+    assert.equal(sameRes.groupId, grpSource.id);
+    assert.equal(sameRes.revision, 1);
+
+    // Move to empty group in another category
+    const moved = await moveLink(data, link.id, grpTargetEmpty.id, 1);
+    assert.equal(moved.groupId, grpTargetEmpty.id);
+    assert.equal(moved.revision, 2);
+    assert.equal(data.links.find((l) => l.id === link.id).groupId, grpTargetEmpty.id);
+
+    // Persisted in storage
+    const reloaded = await loadWorkbenchData();
+    const reloadedLink = reloaded.links.find((l) => l.id === link.id);
+    assert.equal(reloadedLink.groupId, grpTargetEmpty.id);
+    assert.equal(reloadedLink.revision, 2);
+
+    // Stale expectedRevision is rejected with CONFLICT
+    await assert.rejects(
+      async () => {
+        await moveLink(data, link.id, grpSource.id, 1);
+      },
+      (err) => {
+        assert.equal(err.code, "CONFLICT");
+        return true;
+      }
+    );
+
+    // Non-existent target group is rejected
+    await assert.rejects(async () => {
+      await moveLink(data, link.id, "grp_missing", 2);
+    }, /not found/);
   });
 
   it("does NOT overwrite malformed non-object storage data (P1 fix)", async () => {

@@ -219,8 +219,9 @@ export function findDuplicateLink(data, url) {
  * Matches Group Name, Tab Name, and existing Link Names / Domains inside the group.
  * Sorted by recent usage first.
  */
-export function filterGroupsForCombobox(data, query = "", recentGroupMetrics = new Map()) {
+export function filterGroupsForCombobox(data, query = "", recentGroupMetrics = new Map(), options = {}) {
   if (!data || !Array.isArray(data.groups)) return [];
+  const categoryIdFilter = options?.categoryId || "";
   const categories = data.categories || [];
   const catMap = new Map(categories.map((c) => [c.id, c]));
   const links = data.links || [];
@@ -238,6 +239,7 @@ export function filterGroupsForCombobox(data, query = "", recentGroupMetrics = n
   const groupItems = [];
   for (const group of data.groups) {
     if (!group) continue;
+    if (categoryIdFilter && group.categoryId !== categoryIdFilter) continue;
     const category = catMap.get(group.categoryId);
     const groupLinks = linksByGroup.get(group.id) || [];
     const linkCount = groupLinks.length;
@@ -278,6 +280,21 @@ export function filterGroupsForCombobox(data, query = "", recentGroupMetrics = n
   });
 
   return groupItems;
+}
+
+/**
+ * Find an existing group by name (trimmed, case-insensitive) inside a specific category.
+ */
+export function findGroupByNameInCategory(data, categoryId, name) {
+  if (!data || !Array.isArray(data.groups) || !categoryId) return null;
+  const normalized = String(name || "").trim().toLowerCase();
+  if (!normalized) return null;
+
+  return (
+    data.groups.find(
+      (g) => g && g.categoryId === categoryId && String(g.name || "").trim().toLowerCase() === normalized
+    ) || null
+  );
 }
 
 /**
@@ -790,6 +807,47 @@ export async function deleteLink(data, linkId) {
 
     return link;
   });
+}
+
+/**
+ * Move a link to another group in a single atomic transaction with optimistic revision lock.
+ */
+export async function moveLink(data, linkId, targetGroupId, expectedRevision) {
+  if (!targetGroupId) {
+    throw new Error("Target group ID cannot be empty");
+  }
+
+  const updated = await withTransaction([STORES.GROUPS, STORES.LINKS], "readwrite", async (stores) => {
+    const targetGroup = await stores[STORES.GROUPS].get(targetGroupId);
+    if (!targetGroup) {
+      throw new Error(`Group ${targetGroupId} not found`);
+    }
+
+    const latest = await stores[STORES.LINKS].get(linkId);
+    verifyRevision(latest, expectedRevision, "Link", linkId);
+
+    if (latest.groupId === targetGroupId) {
+      return latest;
+    }
+
+    const nextRev = (latest.revision || 1) + 1;
+    const now = Date.now();
+    const mutated = {
+      ...latest,
+      groupId: targetGroupId,
+      revision: nextRev,
+      updatedAt: now
+    };
+    await stores[STORES.LINKS].put(mutated);
+    return mutated;
+  });
+
+  if (data && typeof data === "object" && Array.isArray(data.links)) {
+    const item = data.links.find((l) => l.id === linkId);
+    if (item) Object.assign(item, updated);
+  }
+
+  return updated;
 }
 
 /**
