@@ -4,16 +4,30 @@
  * Zero FOUC, instant reactive updates, strictly local geolocation calculations.
  */
 
-import { THEME_MODE_KEY, CACHED_GEO_KEY, DEFAULT_THEME_MODE } from "./constants.js";
+import {
+  THEME_MODE_KEY,
+  CACHED_GEO_KEY,
+  DEFAULT_THEME_MODE,
+  LIGHT_THEME_KEY,
+  DEFAULT_LIGHT_THEME,
+  LIGHT_THEME_PRESETS
+} from "./constants.js";
 import { getAutoThemeStatus } from "./solar.js";
 import { t } from "./i18n.js";
 
 let currentMode = DEFAULT_THEME_MODE;
 let currentResolved = "light";
+let currentLightTheme = DEFAULT_LIGHT_THEME;
 let currentAutoInfo = null;
 let transitionTimer = null;
 let changeListeners = [];
 let mediaQueryList = null;
+
+function normalizeLightTheme(preset) {
+  return typeof preset === "string" && LIGHT_THEME_PRESETS.includes(preset)
+    ? preset
+    : DEFAULT_LIGHT_THEME;
+}
 
 /**
  * Reads the stored theme mode from storage.
@@ -39,6 +53,32 @@ export async function getStoredThemeMode() {
   }
 
   return DEFAULT_THEME_MODE;
+}
+
+/**
+ * Reads the stored light theme preset from storage.
+ * @returns {Promise<string>}
+ */
+export async function getStoredLightTheme() {
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([LIGHT_THEME_KEY]);
+      if (res && res[LIGHT_THEME_KEY]) {
+        return normalizeLightTheme(res[LIGHT_THEME_KEY]);
+      }
+    }
+  } catch (err) {
+    console.warn("Could not read light theme from chrome.storage.local:", err);
+  }
+
+  try {
+    const local = localStorage.getItem(LIGHT_THEME_KEY);
+    if (local) return normalizeLightTheme(local);
+  } catch {
+    // Ignore localStorage access failures
+  }
+
+  return DEFAULT_LIGHT_THEME;
 }
 
 /**
@@ -118,16 +158,45 @@ export function applyTheme(resolved, mode = currentMode) {
   if (typeof document !== "undefined" && document.documentElement) {
     document.documentElement.setAttribute("data-theme", mode);
     document.documentElement.setAttribute("data-resolved-theme", resolved);
+    document.documentElement.setAttribute("data-light-theme", currentLightTheme);
     document.documentElement.style.colorScheme = resolved;
   }
 
   changeListeners.forEach((fn) => {
     try {
-      fn({ mode, resolved, autoInfo: currentAutoInfo });
+      fn({ mode, resolved, lightTheme: currentLightTheme, autoInfo: currentAutoInfo });
     } catch (e) {
       console.error("Theme listener error:", e);
     }
   });
+}
+
+/**
+ * Applies a light theme preset to the DOM without page reload.
+ * @param {string} preset
+ * @returns {string} The validated light theme preset ID.
+ */
+export function applyLightTheme(preset) {
+  currentLightTheme = normalizeLightTheme(preset);
+
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("data-light-theme", currentLightTheme);
+  }
+
+  changeListeners.forEach((fn) => {
+    try {
+      fn({
+        mode: currentMode,
+        resolved: currentResolved,
+        lightTheme: currentLightTheme,
+        autoInfo: currentAutoInfo
+      });
+    } catch (e) {
+      console.error("Theme listener error:", e);
+    }
+  });
+
+  return currentLightTheme;
 }
 
 export function clearTransitionTimer() {
@@ -212,8 +281,12 @@ export async function evaluateAutoTheme(date = new Date()) {
  * Initializes theme controller and listeners.
  */
 export async function initTheme() {
-  const storedMode = await getStoredThemeMode();
+  const [storedMode, storedLightTheme] = await Promise.all([
+    getStoredThemeMode(),
+    getStoredLightTheme()
+  ]);
   currentMode = storedMode;
+  currentLightTheme = storedLightTheme;
 
   // Setup matchMedia listener for system theme changes
   if (typeof window !== "undefined" && window.matchMedia) {
@@ -264,7 +337,12 @@ export async function initTheme() {
     applyTheme(getSystemResolvedTheme(), "system");
   }
 
-  return { mode: currentMode, resolved: currentResolved, autoInfo: currentAutoInfo };
+  return {
+    mode: currentMode,
+    resolved: currentResolved,
+    lightTheme: currentLightTheme,
+    autoInfo: currentAutoInfo
+  };
 }
 
 /**
@@ -321,6 +399,45 @@ export async function setThemeMode(targetMode, options = {}) {
 
 export function getThemeMode() {
   return currentMode;
+}
+
+export function getLightTheme() {
+  return currentLightTheme;
+}
+
+/**
+ * Sets and persists the light theme preset.
+ * Automatically switches from dark mode to light mode unless switchToLightIfDark is false.
+ *
+ * @param {string} preset
+ * @param {object} [options]
+ * @returns {Promise<{ mode: string, resolved: string, lightTheme: string }>}
+ */
+export async function setLightTheme(preset, options = {}) {
+  const normalized = applyLightTheme(preset);
+
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      await chrome.storage.local.set({ [LIGHT_THEME_KEY]: normalized });
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    localStorage.setItem(LIGHT_THEME_KEY, normalized);
+  } catch {
+    // Ignore
+  }
+
+  if (options.switchToLightIfDark !== false && currentMode === "dark") {
+    await setThemeMode("light");
+  }
+
+  return {
+    mode: currentMode,
+    resolved: currentResolved,
+    lightTheme: currentLightTheme
+  };
 }
 
 export function getResolvedTheme() {

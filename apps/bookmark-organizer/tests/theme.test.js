@@ -7,12 +7,23 @@ import {
   setThemeMode,
   getThemeMode,
   getResolvedTheme,
+  getLightTheme,
+  applyLightTheme,
+  setLightTheme,
+  getStoredLightTheme,
   saveCachedGeo,
   getCachedGeo,
   applyTheme,
   clearTransitionTimer
 } from "../src/newtab/theme.js";
-import { THEME_MODE_KEY, CACHED_GEO_KEY } from "../src/newtab/constants.js";
+import {
+  THEME_MODE_KEY,
+  CACHED_GEO_KEY,
+  LIGHT_THEME_KEY,
+  DEFAULT_LIGHT_THEME,
+  LIGHT_THEME_PRESETS
+} from "../src/newtab/constants.js";
+import { t, getLanguage, setLanguage } from "../src/newtab/i18n.js";
 import { exportBackup } from "../src/newtab/import-export.js";
 import { DB_NAME } from "../src/newtab/db.js";
 import { loadWorkbenchData, _resetMemoryStore } from "../src/newtab/storage.js";
@@ -257,5 +268,167 @@ describe("Bookmark Organizer - Theme Selection and Persistence (VIEW-THEME-001 &
     const jsonStr = JSON.stringify(backup);
     assert.ok(!jsonStr.includes("35.6762"), "Backup JSON must not leak latitude");
     assert.ok(!jsonStr.includes("139.6503"), "Backup JSON must not leak longitude");
+  });
+
+  it("defaults to 'default' light theme preset and sets data-light-theme attribute", async () => {
+    const res = await initTheme();
+    assert.equal(getLightTheme(), DEFAULT_LIGHT_THEME);
+    assert.equal(res.lightTheme, "default");
+    assert.equal(mockAttributes["data-light-theme"], "default");
+  });
+
+  it("persists all 7 new light theme presets across chrome.storage, localStorage, and initTheme reloads", async () => {
+    const expectedNewPresets = [
+      "dreamy-mist",
+      "sky-porcelain",
+      "sakura-milk",
+      "wisteria-bento",
+      "matcha-washi",
+      "caramel-latte",
+      "sage-bento"
+    ];
+    for (const preset of expectedNewPresets) {
+      assert.ok(LIGHT_THEME_PRESETS.includes(preset), `Missing preset ${preset}`);
+    }
+    assert.equal(LIGHT_THEME_PRESETS.length, 8);
+
+    await initTheme();
+    await setThemeMode("light");
+
+    for (const preset of LIGHT_THEME_PRESETS) {
+      const res = await setLightTheme(preset);
+      assert.equal(res.lightTheme, preset);
+      assert.equal(getLightTheme(), preset);
+      assert.equal(mockAttributes["data-light-theme"], preset);
+      assert.equal(mockChromeStorage[LIGHT_THEME_KEY], preset);
+      assert.equal(mockLocalStorage[LIGHT_THEME_KEY], preset);
+
+      // Reset in-memory light theme, then reload via initTheme()
+      applyLightTheme("default");
+      const reloaded = await initTheme();
+      assert.equal(reloaded.lightTheme, preset);
+      assert.equal(getLightTheme(), preset);
+      assert.equal(mockAttributes["data-light-theme"], preset);
+    }
+  });
+
+  it("falls back safely to 'default' for invalid light theme presets", async () => {
+    await initTheme();
+
+    const applied = applyLightTheme("non-existent-preset");
+    assert.equal(applied, "default");
+    assert.equal(getLightTheme(), "default");
+    assert.equal(mockAttributes["data-light-theme"], "default");
+
+    const setRes = await setLightTheme("invalid-theme-id");
+    assert.equal(setRes.lightTheme, "default");
+    assert.equal(mockChromeStorage[LIGHT_THEME_KEY], "default");
+    assert.equal(mockLocalStorage[LIGHT_THEME_KEY], "default");
+
+    mockChromeStorage[LIGHT_THEME_KEY] = "unknown-bogus-theme";
+    mockLocalStorage[LIGHT_THEME_KEY] = "unknown-bogus-theme";
+    const stored = await getStoredLightTheme();
+    assert.equal(stored, "default");
+
+    const reloaded = await initTheme();
+    assert.equal(reloaded.lightTheme, "default");
+    assert.equal(mockAttributes["data-light-theme"], "default");
+  });
+
+  it("switches dark mode to light mode when selecting a light theme preset, while preserving system mode", async () => {
+    await initTheme();
+
+    // Selecting a light theme while in dark mode switches to light mode
+    await setThemeMode("dark");
+    assert.equal(getThemeMode(), "dark");
+    const fromDark = await setLightTheme("dreamy-mist");
+    assert.equal(fromDark.mode, "light");
+    assert.equal(fromDark.resolved, "light");
+    assert.equal(fromDark.lightTheme, "dreamy-mist");
+    assert.equal(getThemeMode(), "light");
+    assert.equal(getResolvedTheme(), "light");
+    assert.equal(mockAttributes["data-resolved-theme"], "light");
+    assert.equal(mockAttributes["data-light-theme"], "dreamy-mist");
+
+    // Selecting a light theme while in system (light) mode preserves system mode
+    currentSystemDark = false;
+    await setThemeMode("system");
+    assert.equal(getThemeMode(), "system");
+    const fromSystem = await setLightTheme("matcha-washi");
+    assert.equal(fromSystem.mode, "system");
+    assert.equal(fromSystem.resolved, "light");
+    assert.equal(fromSystem.lightTheme, "matcha-washi");
+    assert.equal(getThemeMode(), "system");
+    assert.equal(mockAttributes["data-theme"], "system");
+    assert.equal(mockAttributes["data-light-theme"], "matcha-washi");
+
+    // Explicit opt-out keeps dark mode intact while storing the preset
+    await setThemeMode("dark");
+    const keepDark = await setLightTheme("caramel-latte", { switchToLightIfDark: false });
+    assert.equal(keepDark.mode, "dark");
+    assert.equal(keepDark.resolved, "dark");
+    assert.equal(keepDark.lightTheme, "caramel-latte");
+  });
+
+  it("never includes light theme preferences in bookmark JSON backup export", async () => {
+    await loadWorkbenchData();
+    await initTheme();
+    await setLightTheme("sakura-milk");
+
+    const backup = await exportBackup();
+    assert.equal(backup.lightTheme, undefined);
+    assert.equal(backup[LIGHT_THEME_KEY], undefined);
+
+    const jsonStr = JSON.stringify(backup);
+    assert.ok(!jsonStr.includes("sakura-milk"), "Backup JSON must not leak light theme preset");
+    assert.ok(!jsonStr.includes(LIGHT_THEME_KEY), "Backup JSON must not leak light theme storage key");
+  });
+
+  it("defines complete EN and JA i18n strings for all light theme presets with zero Chinese characters", () => {
+    const keys = [
+      "lightThemeSectionTitle",
+      "lightThemeSectionHint",
+      "lightThemeDefault",
+      "lightThemeDefaultDesc",
+      "lightThemeDreamyMist",
+      "lightThemeDreamyMistDesc",
+      "lightThemeSkyPorcelain",
+      "lightThemeSkyPorcelainDesc",
+      "lightThemeSakuraMilk",
+      "lightThemeSakuraMilkDesc",
+      "lightThemeWisteriaBento",
+      "lightThemeWisteriaBentoDesc",
+      "lightThemeMatchaWashi",
+      "lightThemeMatchaWashiDesc",
+      "lightThemeCaramelLatte",
+      "lightThemeCaramelLatteDesc",
+      "lightThemeSageBento",
+      "lightThemeSageBentoDesc"
+    ];
+
+    const simplifiedChineseMarkers = /[这那为们个说时发对开过还进没让给东车书长见风飞马鸟鱼龙云电语读话谢请问谁什么]/u;
+    const prevLang = getLanguage();
+
+    try {
+      for (const key of keys) {
+        setLanguage("en");
+        const enText = t(key);
+        assert.equal(typeof enText, "string");
+        assert.ok(enText.trim().length > 0, `Missing EN text for ${key}`);
+        assert.notEqual(enText, key, `Untranslated EN key: ${key}`);
+        assert.ok(!simplifiedChineseMarkers.test(enText), `Unexpected Chinese marker in EN ${key}: ${enText}`);
+        assert.ok(!/[\u3040-\u30ff\u4e00-\u9faf]/u.test(enText), `Unexpected CJK character in EN ${key}: ${enText}`);
+
+        setLanguage("ja");
+        const jaText = t(key);
+        assert.equal(typeof jaText, "string");
+        assert.ok(jaText.trim().length > 0, `Missing JA text for ${key}`);
+        assert.notEqual(jaText, key, `Untranslated JA key: ${key}`);
+        assert.notEqual(jaText, enText, `JA translation fell back to EN for ${key}`);
+        assert.ok(!simplifiedChineseMarkers.test(jaText), `Unexpected Simplified Chinese marker in JA ${key}: ${jaText}`);
+      }
+    } finally {
+      setLanguage(prevLang);
+    }
   });
 });

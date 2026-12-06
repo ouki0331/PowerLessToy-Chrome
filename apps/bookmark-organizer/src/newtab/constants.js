@@ -8,6 +8,19 @@ export const THEME_MODE_KEY = "powerless_toy_theme_mode";
 export const CACHED_GEO_KEY = "powerless_toy_cached_geo";
 export const DEFAULT_THEME_MODE = "system";
 
+export const LIGHT_THEME_KEY = "powerless_toy_light_theme";
+export const DEFAULT_LIGHT_THEME = "default";
+export const LIGHT_THEME_PRESETS = [
+  "default",
+  "dreamy-mist",
+  "sky-porcelain",
+  "sakura-milk",
+  "wisteria-bento",
+  "matcha-washi",
+  "caramel-latte",
+  "sage-bento"
+];
+
 export const BG_CONFIG_KEY = "powerless_toy_bg_config";
 export const BG_CURRENT_KEY = "powerless_toy_bg_current";
 export const BG_FAVORITES_KEY = "powerless_toy_bg_favorites";

@@ -56,6 +56,8 @@ import {
   setThemeMode,
   getThemeMode,
   getResolvedTheme,
+  getLightTheme,
+  setLightTheme,
   getAutoInfo,
   onThemeChange
 } from "./theme.js";
@@ -947,9 +949,61 @@ async function handleSortToggle(mode) {
 // Theme UI Controller (VIEW-THEME-001 & VIEW-THEME-002)
 // ==========================================================================
 
+const LIGHT_THEME_PALETTE_OPTIONS = [
+  {
+    key: "default",
+    titleKey: "lightThemeDefault",
+    descKey: "lightThemeDefaultDesc",
+    swatches: ["#f5f5f7", "#ffffff", "#0071e3", "#1d1d1f"]
+  },
+  {
+    key: "dreamy-mist",
+    titleKey: "lightThemeDreamyMist",
+    descKey: "lightThemeDreamyMistDesc",
+    swatches: ["#CDB4DB", "#FFC8DD", "#BDE0FE", "#7d5cb8"]
+  },
+  {
+    key: "sky-porcelain",
+    titleKey: "lightThemeSkyPorcelain",
+    descKey: "lightThemeSkyPorcelainDesc",
+    swatches: ["#BDE0FE", "#A2D2FF", "#FFAFCC", "#3b82d6"]
+  },
+  {
+    key: "sakura-milk",
+    titleKey: "lightThemeSakuraMilk",
+    descKey: "lightThemeSakuraMilkDesc",
+    swatches: ["#FFC8DD", "#FFAFCC", "#CDB4DB", "#d15384"]
+  },
+  {
+    key: "wisteria-bento",
+    titleKey: "lightThemeWisteriaBento",
+    descKey: "lightThemeWisteriaBentoDesc",
+    swatches: ["#f7f4fa", "#CDB4DB", "#BDE0FE", "#8359a8"]
+  },
+  {
+    key: "matcha-washi",
+    titleKey: "lightThemeMatchaWashi",
+    descKey: "lightThemeMatchaWashiDesc",
+    swatches: ["#FEFAE0", "#E9EDC9", "#CCD5AE", "#5c7340"]
+  },
+  {
+    key: "caramel-latte",
+    titleKey: "lightThemeCaramelLatte",
+    descKey: "lightThemeCaramelLatteDesc",
+    swatches: ["#FAEDCD", "#FEFAE0", "#D4A373", "#a67241"]
+  },
+  {
+    key: "sage-bento",
+    titleKey: "lightThemeSageBento",
+    descKey: "lightThemeSageBentoDesc",
+    swatches: ["#f7f7ef", "#CCD5AE", "#FAEDCD", "#637a45"]
+  }
+];
+
 function updateThemeButtonUI() {
   const mode = getThemeMode();
   const resolved = getResolvedTheme();
+  const activeLightTheme = getLightTheme();
   const autoInfo = getAutoInfo();
 
   let icon = SVG_ICONS.themeSystem;
@@ -958,8 +1012,15 @@ function updateThemeButtonUI() {
 
   if (mode === "light") {
     icon = SVG_ICONS.themeLight;
-    text = t("themeLight");
-    tooltip = `${t("themeLabel")}: ${t("themeLight")}`;
+    const activePreset = LIGHT_THEME_PALETTE_OPTIONS.find((p) => p.key === activeLightTheme);
+    if (activeLightTheme !== "default" && activePreset) {
+      const presetName = t(activePreset.titleKey);
+      text = `${t("themeLight")} · ${presetName}`;
+      tooltip = `${t("themeLabel")}: ${t("themeLight")} (${presetName})`;
+    } else {
+      text = t("themeLight");
+      tooltip = `${t("themeLabel")}: ${t("themeLight")}`;
+    }
   } else if (mode === "dark") {
     icon = SVG_ICONS.themeDark;
     text = t("themeDark");
@@ -1003,7 +1064,24 @@ function openThemeModal() {
   container.className = "theme-options-list";
 
   const currentMode = getThemeMode();
+  const currentLightTheme = getLightTheme();
   const autoInfo = getAutoInfo();
+
+  const modeButtons = [];
+  const paletteCards = [];
+
+  const syncSelectionUI = (activeMode, activeLight) => {
+    modeButtons.forEach(({ key, btn }) => {
+      const isSelected = activeMode === key;
+      btn.classList.toggle("selected", isSelected);
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    });
+    paletteCards.forEach(({ key, card }) => {
+      const isSelected = activeLight === key;
+      card.classList.toggle("selected", isSelected);
+      card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    });
+  };
 
   const options = [
     {
@@ -1086,10 +1164,74 @@ function openThemeModal() {
       }
     });
 
+    modeButtons.push({ key: opt.key, btn });
     container.appendChild(btn);
   });
 
-  openModal(t("themeTitle"), container, () => true, "Close");
+  const paletteSection = document.createElement("div");
+  paletteSection.className = "theme-palette-section";
+
+  const paletteHeader = document.createElement("div");
+  paletteHeader.className = "theme-palette-header";
+
+  const paletteTitle = document.createElement("div");
+  paletteTitle.className = "theme-palette-title";
+  paletteTitle.textContent = t("lightThemeSectionTitle");
+  paletteHeader.appendChild(paletteTitle);
+
+  const paletteHint = document.createElement("div");
+  paletteHint.className = "theme-palette-hint";
+  paletteHint.textContent = t("lightThemeSectionHint");
+  paletteHeader.appendChild(paletteHint);
+
+  paletteSection.appendChild(paletteHeader);
+
+  const paletteGrid = document.createElement("div");
+  paletteGrid.className = "theme-palette-grid";
+
+  LIGHT_THEME_PALETTE_OPTIONS.forEach((preset) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `theme-palette-card ${currentLightTheme === preset.key ? "selected" : ""}`;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-pressed", currentLightTheme === preset.key ? "true" : "false");
+    card.setAttribute("data-light-preset", preset.key);
+
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "theme-swatch-row";
+    swatchRow.setAttribute("aria-hidden", "true");
+    preset.swatches.forEach((color) => {
+      const dot = document.createElement("span");
+      dot.className = "theme-swatch-dot";
+      dot.style.backgroundColor = color;
+      swatchRow.appendChild(dot);
+    });
+    card.appendChild(swatchRow);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "theme-palette-name";
+    nameEl.textContent = t(preset.titleKey);
+    card.appendChild(nameEl);
+
+    const descEl = document.createElement("span");
+    descEl.className = "theme-palette-desc";
+    descEl.textContent = t(preset.descKey);
+    card.appendChild(descEl);
+
+    card.addEventListener("click", async () => {
+      const res = await setLightTheme(preset.key);
+      syncSelectionUI(res.mode, res.lightTheme);
+      updateThemeButtonUI();
+    });
+
+    paletteCards.push({ key: preset.key, card });
+    paletteGrid.appendChild(card);
+  });
+
+  paletteSection.appendChild(paletteGrid);
+  container.appendChild(paletteSection);
+
+  openModal(t("themeTitle"), container, () => true, t("bgClose") || "Close");
 }
 
 function showThemeNotice(message) {
