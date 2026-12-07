@@ -73,6 +73,7 @@ import {
   saveAiApiKey,
   searchDictionary,
   explainWithAi,
+  listAiModels,
   installPack,
   installPackFromChunks,
   uninstallPack,
@@ -205,11 +206,22 @@ const elements = {
   get dictSelectionShortcutDesc() { return el("dictSelectionShortcutDesc"); },
   get dictAiToggle() { return el("dictAiToggle"); },
   get dictAiSettingsFields() { return el("dictAiSettingsFields"); },
+  get dictTranslateToggle() { return el("dictTranslateToggle"); },
+  get dictTranslateToggleLabel() { return el("dictTranslateToggleLabel"); },
+  get dictTranslateDesc() { return el("dictTranslateDesc"); },
+  get dictTranslateTargetLabel() { return el("dictTranslateTargetLabel"); },
+  get dictTranslateTargetSelect() { return el("dictTranslateTargetSelect"); },
+  get dictTranslateTargetJaOpt() { return el("dictTranslateTargetJaOpt"); },
+  get dictTranslateTargetEnOpt() { return el("dictTranslateTargetEnOpt"); },
+  get dictTranslateTargetZhOpt() { return el("dictTranslateTargetZhOpt"); },
   get dictAiProviderSelect() { return el("dictAiProviderSelect"); },
   get dictAiApiKeyInput() { return el("dictAiApiKeyInput"); },
   get dictAiSaveKeyBtn() { return el("dictAiSaveKeyBtn"); },
   get dictAiKeyStatus() { return el("dictAiKeyStatus"); },
   get dictAiModelInput() { return el("dictAiModelInput"); },
+  get dictAiFetchModelsBtn() { return el("dictAiFetchModelsBtn"); },
+  get dictAiModelSelect() { return el("dictAiModelSelect"); },
+  get dictAiModelsStatus() { return el("dictAiModelsStatus"); },
   get dictClearAiCacheBtn() { return el("dictClearAiCacheBtn"); },
   get dictClearHistoryBtn() { return el("dictClearHistoryBtn"); },
   get dockThemeBtn() { return el("dockThemeBtn"); },
@@ -456,6 +468,13 @@ function updateI18nLabels() {
   if (elements.dictTooltipDesc) elements.dictTooltipDesc.textContent = t("dictTooltipDesc");
   if (elements.dictSelectionShortcutToggleLabel) elements.dictSelectionShortcutToggleLabel.textContent = t("dictSelectionShortcutToggle");
   if (elements.dictSelectionShortcutDesc) elements.dictSelectionShortcutDesc.textContent = t("dictSelectionShortcutDesc");
+  if (elements.dictTranslateToggleLabel) elements.dictTranslateToggleLabel.textContent = t("dictTranslateToggle");
+  if (elements.dictTranslateDesc) elements.dictTranslateDesc.textContent = t("dictTranslateDesc");
+  if (elements.dictTranslateTargetLabel) elements.dictTranslateTargetLabel.textContent = t("dictTranslateTargetLabel");
+  if (elements.dictTranslateTargetJaOpt) elements.dictTranslateTargetJaOpt.textContent = t("dictTargetLangJa");
+  if (elements.dictTranslateTargetEnOpt) elements.dictTranslateTargetEnOpt.textContent = t("dictTargetLangEn");
+  if (elements.dictTranslateTargetZhOpt) elements.dictTranslateTargetZhOpt.textContent = t("dictTargetLangZh");
+  if (elements.dictAiFetchModelsBtn) elements.dictAiFetchModelsBtn.textContent = t("dictAiFetchModelsBtn");
   if (elements.brandTitle) elements.brandTitle.textContent = t("appTitle");
   if (elements.tagline) elements.tagline.textContent = t("tagline");
   if (elements.manageBtnText) elements.manageBtnText.textContent = state.isManageMode ? t("doneManaging") : t("manageMode");
@@ -658,12 +677,104 @@ function setupEventListeners() {
     await saveDictSettings({ aiEnabled: e.target.checked });
   });
 
+  elements.dictTranslateToggle?.addEventListener("change", async (e) => {
+    await saveDictSettings({ translateEnabled: e.target.checked });
+  });
+
+  elements.dictTranslateTargetSelect?.addEventListener("change", async (e) => {
+    await saveDictSettings({ translateTargetLang: e.target.value });
+  });
+
   elements.dictAiProviderSelect?.addEventListener("change", async (e) => {
     await saveDictSettings({ aiProvider: e.target.value });
+    if (elements.dictAiModelSelect) {
+      elements.dictAiModelSelect.replaceChildren();
+      elements.dictAiModelSelect.style.display = "none";
+    }
+    if (elements.dictAiModelsStatus) {
+      elements.dictAiModelsStatus.textContent = "";
+      elements.dictAiModelsStatus.style.display = "none";
+    }
   });
 
   elements.dictAiModelInput?.addEventListener("change", async (e) => {
-    await saveDictSettings({ aiModel: e.target.value.trim() });
+    const val = e.target.value.trim();
+    await saveDictSettings({ aiModel: val });
+    if (elements.dictAiModelSelect && val) {
+      const hasOption = Array.from(elements.dictAiModelSelect.options).some((opt) => opt.value === val);
+      if (hasOption) {
+        elements.dictAiModelSelect.value = val;
+      }
+    }
+  });
+
+  elements.dictAiModelSelect?.addEventListener("change", async (e) => {
+    const selectedModel = e.target.value;
+    if (elements.dictAiModelInput) {
+      elements.dictAiModelInput.value = selectedModel;
+    }
+    await saveDictSettings({ aiModel: selectedModel });
+  });
+
+  elements.dictAiFetchModelsBtn?.addEventListener("click", async () => {
+    const btn = elements.dictAiFetchModelsBtn;
+    const statusEl = elements.dictAiModelsStatus;
+    const selectEl = elements.dictAiModelSelect;
+    const provider = elements.dictAiProviderSelect?.value || "gemini";
+    const typedKey = elements.dictAiApiKeyInput?.value.trim() || undefined;
+
+    btn.disabled = true;
+    btn.textContent = t("dictAiFetchingModels");
+    if (statusEl) {
+      statusEl.style.display = "none";
+      statusEl.textContent = "";
+    }
+
+    try {
+      const result = await listAiModels({ provider, apiKey: typedKey });
+      const models = Array.isArray(result?.models) ? result.models : [];
+
+      if (selectEl) {
+        selectEl.replaceChildren();
+        for (const m of models) {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          opt.textContent = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+          selectEl.appendChild(opt);
+        }
+        selectEl.style.display = models.length > 0 ? "block" : "none";
+
+        if (models.length > 0) {
+          const currentVal = elements.dictAiModelInput?.value.trim() || "";
+          const matchingModel = models.find((m) => m.id === currentVal);
+          const nextModel = matchingModel ? matchingModel.id : models[0].id;
+          selectEl.value = nextModel;
+          if (elements.dictAiModelInput) {
+            elements.dictAiModelInput.value = nextModel;
+          }
+          if (!matchingModel) {
+            await saveDictSettings({ aiModel: nextModel });
+          }
+        }
+      }
+
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = models.length > 0 ? "var(--success)" : "var(--text-muted)";
+        statusEl.textContent = models.length > 0
+          ? t("dictAiModelsLoaded", models.length)
+          : t("dictAiNoModelsFound");
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = "var(--danger, #dc2626)";
+        statusEl.textContent = err?.message || "Failed to fetch models.";
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t("dictAiFetchModelsBtn");
+    }
   });
 
   elements.dictAiSaveKeyBtn?.addEventListener("click", async () => {
@@ -4258,12 +4369,30 @@ async function openDictSettingsModal() {
     elements.dictAiSettingsFields.style.display = settings.aiEnabled ? "flex" : "none";
   }
 
+  if (elements.dictTranslateToggle) {
+    elements.dictTranslateToggle.checked = settings.translateEnabled !== false;
+  }
+
+  if (elements.dictTranslateTargetSelect) {
+    elements.dictTranslateTargetSelect.value = settings.translateTargetLang || "ja";
+  }
+
   if (elements.dictAiProviderSelect) {
     elements.dictAiProviderSelect.value = settings.aiProvider || "gemini";
   }
 
   if (elements.dictAiModelInput) {
-    elements.dictAiModelInput.value = settings.aiModel || "gemini-1.5-flash";
+    elements.dictAiModelInput.value = settings.aiModel || "gemini-2.5-flash";
+  }
+
+  if (elements.dictAiModelSelect) {
+    elements.dictAiModelSelect.replaceChildren();
+    elements.dictAiModelSelect.style.display = "none";
+  }
+
+  if (elements.dictAiModelsStatus) {
+    elements.dictAiModelsStatus.textContent = "";
+    elements.dictAiModelsStatus.style.display = "none";
   }
 
   if (elements.dictAiApiKeyInput) {

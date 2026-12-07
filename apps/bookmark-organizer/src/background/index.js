@@ -27,6 +27,8 @@ import {
   saveAiApiKey,
   searchDictionary,
   explainWithAi,
+  listAiModels,
+  translateWithAi,
   installPack,
   installPackFromChunks,
   uninstallPack,
@@ -37,6 +39,7 @@ import {
 import { DICT_MESSAGE_TYPES, DICT_SETTINGS_STORAGE_KEY } from "../dict/dict-constants.js";
 
 const CONTEXT_MENU_ID = "dict-lookup-selection";
+const CONTEXT_MENU_TRANSLATE_ID = "dict-translate-selection";
 
 export const DEFAULT_ACTION_ICONS = {
   16: "assets/icons/icon-16.png",
@@ -127,6 +130,13 @@ export async function updateContextMenuState() {
         title: "Look up in PowerLessToy",
         contexts: ["selection"]
       });
+      if (settings.aiEnabled && settings.translateEnabled) {
+        chrome.contextMenus.create({
+          id: CONTEXT_MENU_TRANSLATE_ID,
+          title: "Translate with PowerLessToy",
+          contexts: ["selection"]
+        });
+      }
     }
   } catch (err) {
     console.warn("Failed to update context menu state:", err);
@@ -480,14 +490,11 @@ export async function handleTriggerOverlay(targetTab = null, { initialQuery = ""
 }
 
 /**
- * Trigger the lightweight inline dictionary selection popover on a tab, injecting dict-selection.js if needed.
+ * Send a selection-action message to a tab, injecting dict-selection.js once if needed.
  */
-export async function triggerSelectionLookupOnTab(tab, text = "") {
+async function sendDictSelectionMessage(tab, payload) {
   if (!tab || typeof tab.id !== "number" || tab.id < 0) return false;
   if (!tab.url || isRestrictedUrl(tab.url)) return false;
-
-  const payload = { type: "DICT_TRIGGER_SELECTION_LOOKUP" };
-  if (text) payload.text = text;
 
   try {
     const res = await chrome.tabs.sendMessage(tab.id, payload);
@@ -508,6 +515,23 @@ export async function triggerSelectionLookupOnTab(tab, text = "") {
   } catch {
     return false;
   }
+}
+
+/**
+ * Trigger the lightweight inline dictionary selection popover on a tab, injecting dict-selection.js if needed.
+ */
+export async function triggerSelectionLookupOnTab(tab, text = "") {
+  const payload = { type: "DICT_TRIGGER_SELECTION_LOOKUP" };
+  if (text) payload.text = text;
+  return await sendDictSelectionMessage(tab, payload);
+}
+
+/**
+ * Trigger the lightweight inline translation popover on a tab, injecting dict-selection.js if needed.
+ */
+export async function triggerSelectionTranslateOnTab(tab, text = "") {
+  const payload = { type: "DICT_TRIGGER_SELECTION_TRANSLATE", text };
+  return await sendDictSelectionMessage(tab, payload);
 }
 
 /**
@@ -534,12 +558,20 @@ export async function handleLookupSelectionCommand() {
 }
 
 /**
- * Handle context menu dictionary lookup: prefer inline popover, fall back to full overlay.
+ * Handle context menu dictionary lookup & AI translation.
  */
 export async function handleContextMenuLookup(info, tab) {
-  if (info?.menuItemId !== CONTEXT_MENU_ID || !info?.selectionText) return;
+  const menuItemId = info?.menuItemId;
+  if ((menuItemId !== CONTEXT_MENU_ID && menuItemId !== CONTEXT_MENU_TRANSLATE_ID) || !info?.selectionText) {
+    return;
+  }
   const text = info.selectionText.trim();
   if (!text) return;
+
+  if (menuItemId === CONTEXT_MENU_TRANSLATE_ID) {
+    await triggerSelectionTranslateOnTab(tab, text);
+    return;
+  }
 
   if (tab && typeof tab.id === "number" && !isRestrictedUrl(tab.url)) {
     const ok = await triggerSelectionLookupOnTab(tab, text);
@@ -854,6 +886,33 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       (async () => {
         try {
           const result = await explainWithAi(message.params);
+          sendResponse({ success: true, result });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === DICT_MESSAGE_TYPES.LIST_AI_MODELS) {
+      (async () => {
+        try {
+          const result = await listAiModels({
+            provider: message.provider,
+            apiKey: message.apiKey
+          });
+          sendResponse({ success: true, result });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === DICT_MESSAGE_TYPES.TRANSLATE) {
+      (async () => {
+        try {
+          const result = await translateWithAi(message.params);
           sendResponse({ success: true, result });
         } catch (err) {
           sendResponse({ success: false, error: err.message });

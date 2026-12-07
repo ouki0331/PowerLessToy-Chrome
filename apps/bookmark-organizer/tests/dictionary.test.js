@@ -38,7 +38,8 @@ import {
   DICT_DB_VERSION,
   DICT_STORES,
   DEFAULT_DICT_SETTINGS,
-  DICT_SETTINGS_STORAGE_KEY
+  DICT_SETTINGS_STORAGE_KEY,
+  DICT_MESSAGE_TYPES
 } from "../src/dict/dict-constants.js";
 
 import {
@@ -67,7 +68,9 @@ import {
   getAiApiKey,
   getAiApiKeyStatus,
   saveAiApiKey,
-  searchDictionary
+  searchDictionary,
+  listAiModels,
+  translateWithAi
 } from "../src/dict/dict-service.js";
 
 import { downloadHttpsFile } from "../scripts/fetch-dictionary-data.js";
@@ -728,6 +731,251 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
           tabId: 42,
           msg: { type: "DICT_TRIGGER_SELECTION_LOOKUP" }
         });
+      } finally {
+        globalThis.chrome = prevChrome;
+      }
+    });
+  });
+
+  describe("9. Gemini Model Auto-Detection, Legacy Migration & Quick AI Translation", () => {
+    it("migrates legacy gemini-1.5-flash setting to gemini-2.5-flash and exposes translation defaults", async () => {
+      assert.equal(DEFAULT_DICT_SETTINGS.aiModel, "gemini-2.5-flash");
+      assert.equal(DEFAULT_DICT_SETTINGS.translateEnabled, true);
+      assert.equal(DEFAULT_DICT_SETTINGS.translateTargetLang, "ja");
+      assert.equal(DICT_MESSAGE_TYPES.LIST_AI_MODELS, "DICT_LIST_AI_MODELS");
+      assert.equal(DICT_MESSAGE_TYPES.TRANSLATE, "DICT_TRANSLATE");
+
+      await saveDictSettings({
+        aiProvider: "gemini",
+        aiModel: "gemini-1.5-flash"
+      });
+
+      const upgraded = await getDictSettings();
+      assert.equal(upgraded.aiModel, "gemini-2.5-flash");
+
+      // Restore defaults
+      await saveDictSettings({ ...DEFAULT_DICT_SETTINGS });
+    });
+
+    it("listAiModels parses Gemini v1beta/models, filters to generateContent, strips prefix, and prioritizes gemini-2.5-flash", async () => {
+      await saveAiApiKey("test-gemini-key");
+      const originalFetch = globalThis.fetch;
+      let capturedUrl = "";
+
+      globalThis.fetch = async (url) => {
+        capturedUrl = String(url);
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              {
+                name: "models/embedding-001",
+                displayName: "Embedding 001",
+                supportedGenerationMethods: ["embedContent"]
+              },
+              {
+                name: "models/aqa",
+                displayName: "AQA",
+                supportedGenerationMethods: ["generateAnswer"]
+              },
+              {
+                name: "models/gemini-2.5-pro",
+                displayName: "Gemini 2.5 Pro",
+                supportedGenerationMethods: ["generateContent", "countTokens"]
+              },
+              {
+                name: "models/gemini-2.0-flash",
+                displayName: "Gemini 2.0 Flash",
+                supportedGenerationMethods: ["generateContent"]
+              },
+              {
+                name: "models/gemini-2.5-flash",
+                displayName: "Gemini 2.5 Flash",
+                supportedGenerationMethods: ["generateContent"]
+              },
+              {
+                name: "models/gemini-1.0-pro-vision",
+                displayName: "Gemini 1.0 Pro Vision",
+                supportedGenerationMethods: ["countTokens"]
+              }
+            ]
+          })
+        };
+      };
+
+      try {
+        const res = await listAiModels({ provider: "gemini" });
+        assert.ok(capturedUrl.includes("https://generativelanguage.googleapis.com/v1beta/models?key=test-gemini-key"));
+        assert.equal(res.provider, "gemini");
+        assert.deepEqual(
+          res.models.map((m) => m.id),
+          ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"]
+        );
+        assert.equal(res.models[0].displayName, "Gemini 2.5 Flash");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("translateWithAi calls Gemini API with gemini-2.5-flash, caches in IndexedDB AI_CACHE, and serves cached result on second call", async () => {
+      await saveDictSettings({
+        enabled: true,
+        aiEnabled: true,
+        aiProvider: "gemini",
+        aiModel: "gemini-2.5-flash",
+        translateEnabled: true,
+        translateTargetLang: "ja"
+      });
+      await saveAiApiKey("test-gemini-translate-key");
+
+      const originalFetch = globalThis.fetch;
+      let fetchCount = 0;
+      let capturedUrl = "";
+      let capturedBody = null;
+
+      globalThis.fetch = async (url, init) => {
+        fetchCount++;
+        capturedUrl = String(url);
+        capturedBody = JSON.parse(init.body);
+        return {
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: "こんにちは、世界" }]
+                }
+              }
+            ]
+          })
+        };
+      };
+
+      try {
+        const first = await translateWithAi({
+          text: "Hello, world",
+          targetLang: "ja"
+        });
+        assert.equal(fetchCount, 1);
+        assert.ok(capturedUrl.includes("/v1beta/models/gemini-2.5-flash:generateContent?key=test-gemini-translate-key"));
+        assert.ok(capturedBody.contents[0].parts[0].text.includes("Japanese"));
+        assert.equal(first.text, "こんにちは、世界");
+        assert.equal(first.targetLang, "ja");
+        assert.equal(first.cached, false);
+        assert.equal(first.provider, "gemini");
+        assert.equal(first.model, "gemini-2.5-flash");
+
+        // Second identical call must hit IndexedDB AI_CACHE without calling fetch
+        const second = await translateWithAi({
+          text: "Hello, world",
+          targetLang: "ja"
+        });
+        assert.equal(fetchCount, 1, "Second translation call must use AI_CACHE");
+        assert.equal(second.text, "こんにちは、世界");
+        assert.equal(second.cached, true);
+        assert.equal(second.model, "gemini-2.5-flash");
+      } finally {
+        globalThis.fetch = originalFetch;
+        await saveDictSettings({ ...DEFAULT_DICT_SETTINGS });
+      }
+    });
+
+    it("updateContextMenuState creates both Lookup and Translate context menus when AI translation is enabled and dispatches DICT_TRIGGER_SELECTION_TRANSLATE", async () => {
+      const prevChrome = globalThis.chrome;
+      const storageState = {
+        [DICT_SETTINGS_STORAGE_KEY]: {
+          ...DEFAULT_DICT_SETTINGS,
+          enabled: true,
+          contextMenuEnabled: true,
+          aiEnabled: true,
+          translateEnabled: true
+        }
+      };
+
+      const createdMenus = [];
+      const sentTabMessages = [];
+
+      globalThis.chrome = {
+        runtime: {
+          onInstalled: { addListener: () => {} },
+          onStartup: { addListener: () => {} },
+          onMessage: { addListener: () => {} },
+          getURL: (p) => `chrome-extension://test-ext/${p}`,
+          id: "test-ext"
+        },
+        storage: {
+          local: {
+            get: async (key) => (typeof key === "string" ? { [key]: storageState[key] } : { ...storageState }),
+            set: async (obj) => { Object.assign(storageState, obj); }
+          },
+          onChanged: { addListener: () => {} }
+        },
+        contextMenus: {
+          removeAll: async () => {
+            createdMenus.length = 0;
+          },
+          create: (item) => {
+            createdMenus.push(item);
+          },
+          onClicked: { addListener: () => {} }
+        },
+        commands: {
+          onCommand: { addListener: () => {} },
+          getAll: async () => []
+        },
+        tabs: {
+          query: async () => [{ id: 77, url: "https://example.com/news" }],
+          sendMessage: async (tabId, msg) => {
+            sentTabMessages.push({ tabId, msg });
+            return { success: true };
+          },
+          onActivated: { addListener: () => {} },
+          onUpdated: { addListener: () => {} }
+        },
+        windows: {
+          onFocusChanged: { addListener: () => {} }
+        },
+        action: {
+          onClicked: { addListener: () => {} },
+          setIcon: async () => {},
+          setTitle: async () => {}
+        },
+        scripting: {
+          executeScript: async () => {}
+        }
+      };
+
+      try {
+        const bgMod = await import(`../src/background/index.js?dict_translate_test=${Date.now()}`);
+        await bgMod.updateContextMenuState();
+
+        assert.equal(createdMenus.length, 2);
+        assert.deepEqual(
+          createdMenus.map((m) => ({ id: m.id, title: m.title })),
+          [
+            { id: "dict-lookup-selection", title: "Look up in PowerLessToy" },
+            { id: "dict-translate-selection", title: "Translate with PowerLessToy" }
+          ]
+        );
+
+        await bgMod.handleContextMenuLookup(
+          { menuItemId: "dict-translate-selection", selectionText: "  Selected paragraph to translate  " },
+          { id: 77, url: "https://example.com/news" }
+        );
+        assert.equal(sentTabMessages.length, 1);
+        assert.deepEqual(sentTabMessages[0], {
+          tabId: 77,
+          msg: {
+            type: "DICT_TRIGGER_SELECTION_TRANSLATE",
+            text: "Selected paragraph to translate"
+          }
+        });
+
+        // When translateEnabled is turned off, only Lookup menu should be created
+        storageState[DICT_SETTINGS_STORAGE_KEY].translateEnabled = false;
+        await bgMod.updateContextMenuState();
+        assert.equal(createdMenus.length, 1);
+        assert.equal(createdMenus[0].id, "dict-lookup-selection");
       } finally {
         globalThis.chrome = prevChrome;
       }

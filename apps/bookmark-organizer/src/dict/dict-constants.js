@@ -30,7 +30,9 @@ export const DEFAULT_DICT_SETTINGS = {
   selectionShortcutEnabled: true,
   aiEnabled: false,
   aiProvider: "gemini", // "gemini" | "openai"
-  aiModel: "gemini-1.5-flash",
+  aiModel: "gemini-2.5-flash",
+  translateEnabled: true,
+  translateTargetLang: "ja", // "ja" | "en" | "zh"
   installedPacks: {
     ja_jmdict: false,
     en_wordnet: false
@@ -50,6 +52,8 @@ export const DICT_MESSAGE_TYPES = {
   UNINSTALL_PACK: "DICT_UNINSTALL_PACK",
   GET_PACK_STATUS: "DICT_GET_PACK_STATUS",
   AI_EXPLAIN: "DICT_AI_EXPLAIN",
+  LIST_AI_MODELS: "DICT_LIST_AI_MODELS",
+  TRANSLATE: "DICT_TRANSLATE",
   CLEAR_CACHE: "DICT_CLEAR_CACHE",
   CLEAR_HISTORY: "DICT_CLEAR_HISTORY"
 };

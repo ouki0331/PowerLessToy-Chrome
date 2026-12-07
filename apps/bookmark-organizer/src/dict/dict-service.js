@@ -72,7 +72,7 @@ export async function getDictSettings() {
   if (!stored || typeof stored !== "object") {
     return { ...DEFAULT_DICT_SETTINGS };
   }
-  return {
+  const merged = {
     ...DEFAULT_DICT_SETTINGS,
     ...stored,
     installedPacks: {
@@ -80,6 +80,10 @@ export async function getDictSettings() {
       ...(stored.installedPacks || {})
     }
   };
+  if ((merged.aiProvider || "gemini") === "gemini" && merged.aiModel === "gemini-1.5-flash") {
+    merged.aiModel = "gemini-2.5-flash";
+  }
+  return merged;
 }
 
 /**
@@ -244,7 +248,7 @@ export async function explainWithAi({
   let explanationText = "";
 
   if (settings.aiProvider === "gemini") {
-    const model = settings.aiModel || "gemini-1.5-flash";
+    const model = settings.aiModel || "gemini-2.5-flash";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: "POST",
@@ -290,6 +294,211 @@ export async function explainWithAi({
   // Save to local cache
   await setAiCache(cacheKey, explanationText);
   return { text: explanationText, cached: false, provider: settings.aiProvider };
+}
+
+const RECOMMENDED_GEMINI_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-2.5-pro"
+];
+
+const RECOMMENDED_OPENAI_MODELS = [
+  "gpt-4o-mini",
+  "gpt-4o",
+  "gpt-4.1-mini",
+  "gpt-4.1"
+];
+
+const TARGET_LANG_NAMES = {
+  ja: "Japanese",
+  en: "English",
+  zh: "Simplified Chinese"
+};
+
+/**
+ * List available generative / chat models for the configured AI provider (BYOK).
+ */
+export async function listAiModels({ provider, apiKey } = {}) {
+  const settings = await getDictSettings();
+  const resolvedProvider = provider || settings.aiProvider || "gemini";
+  const resolvedKey = (typeof apiKey === "string" && apiKey.trim()) ? apiKey.trim() : await getAiApiKey();
+
+  if (!resolvedKey) {
+    throw new Error("No API key configured. Please enter your API key in Settings → Dictionary.");
+  }
+
+  if (resolvedProvider === "gemini") {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(resolvedKey)}`;
+    const res = await fetch(url, { method: "GET" });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`Gemini API error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+    const data = await res.json();
+    const rawModels = Array.isArray(data?.models) ? data.models : [];
+    const models = rawModels
+      .filter((m) =>
+        m &&
+        typeof m.name === "string" &&
+        m.name.startsWith("models/gemini-") &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes("generateContent")
+      )
+      .map((m) => {
+        const id = m.name.replace(/^models\//, "");
+        return {
+          id,
+          displayName: m.displayName || id
+        };
+      })
+      .sort((a, b) => {
+        const idxA = RECOMMENDED_GEMINI_MODELS.indexOf(a.id);
+        const idxB = RECOMMENDED_GEMINI_MODELS.indexOf(b.id);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return a.id.localeCompare(b.id);
+      });
+
+    return { provider: "gemini", models };
+  }
+
+  if (resolvedProvider === "openai") {
+    const res = await fetch("https://api.openai.com/v1/models", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${resolvedKey}`
+      }
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`OpenAI API error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+    const data = await res.json();
+    const rawModels = Array.isArray(data?.data) ? data.data : [];
+    const models = rawModels
+      .filter((m) => m && typeof m.id === "string" && /^(gpt-|o1|o3|o4)/i.test(m.id))
+      .map((m) => ({
+        id: m.id,
+        displayName: m.id
+      }))
+      .sort((a, b) => {
+        const idxA = RECOMMENDED_OPENAI_MODELS.indexOf(a.id);
+        const idxB = RECOMMENDED_OPENAI_MODELS.indexOf(b.id);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return a.id.localeCompare(b.id);
+      });
+
+    return { provider: "openai", models };
+  }
+
+  throw new Error(`Unsupported AI provider: ${resolvedProvider}`);
+}
+
+/**
+ * Quick BYOK AI Translation with IndexedDB AI_CACHE caching.
+ */
+export async function translateWithAi({ text, targetLang, contextSentence = "" } = {}) {
+  const settings = await getDictSettings();
+  if (!settings.enabled || !settings.aiEnabled || !settings.translateEnabled) {
+    throw new Error("Quick AI translation is disabled in Dictionary Settings.");
+  }
+
+  const apiKey = await getAiApiKey();
+  if (!apiKey) {
+    throw new Error("No API key configured. Please enter your API key in Settings → Dictionary.");
+  }
+
+  const boundedText = (text || "").trim().slice(0, 1500);
+  if (!boundedText) {
+    throw new Error("No text provided for translation.");
+  }
+
+  const rawTarget = targetLang || settings.translateTargetLang || "ja";
+  const resolvedTarget = TARGET_LANG_NAMES[rawTarget] ? rawTarget : "ja";
+  const targetLangName = TARGET_LANG_NAMES[resolvedTarget];
+
+  const provider = settings.aiProvider || "gemini";
+  const model = provider === "gemini"
+    ? (settings.aiModel || "gemini-2.5-flash")
+    : (settings.aiModel || "gpt-4o-mini");
+
+  const cachePayload = `translate_${provider}_${model}_${resolvedTarget}_${boundedText}`;
+  const cacheKey = await computeStringSha256(cachePayload);
+
+  const cached = await getAiCache(cacheKey);
+  if (cached) {
+    return {
+      text: cached,
+      targetLang: resolvedTarget,
+      cached: true,
+      provider,
+      model
+    };
+  }
+
+  const boundedContext = (contextSentence || "").trim().slice(0, 300);
+  const prompt = [
+    `Translate the following text into ${targetLangName}.`,
+    `Return ONLY the natural translation with no preamble, no quotes, and no extra explanation.`,
+    boundedContext && boundedContext !== boundedText ? `Surrounding context: "${boundedContext}"` : "",
+    `Text:\n${boundedText}`
+  ].filter(Boolean).join("\n\n");
+
+  let translatedText = "";
+
+  if (provider === "gemini") {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: 1024, temperature: 0.2 }
+      })
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`Gemini API error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+    const data = await res.json();
+    translatedText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No translation returned.";
+  } else {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: "You are a concise, accurate translator. Return only the translation." },
+          { role: "user", content: prompt }
+        ],
+        max_tokens: 1024,
+        temperature: 0.2
+      })
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`OpenAI API error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+    const data = await res.json();
+    translatedText = data.choices?.[0]?.message?.content?.trim() || "No translation returned.";
+  }
+
+  await setAiCache(cacheKey, translatedText);
+  return {
+    text: translatedText,
+    targetLang: resolvedTarget,
+    cached: false,
+    provider,
+    model
+  };
 }
 
 export {

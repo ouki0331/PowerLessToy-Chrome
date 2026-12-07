@@ -23,13 +23,16 @@
   const LANG_KEY = "powerless_toy_lang";
   const HOST_ID = "powerless-toy-dict-host";
   const DEDUP_WINDOW_MS = 300;
-  const MAX_SELECTION_LEN = 80;
+  const MAX_LOOKUP_LEN = 80;
+  const MAX_TRANSLATE_LEN = 1500;
 
   const DEFAULT_SETTINGS = {
     enabled: false,
     tooltipEnabled: true,
     selectionShortcutEnabled: true,
-    aiEnabled: false
+    aiEnabled: false,
+    translateEnabled: true,
+    translateTargetLang: "ja"
   };
 
   let currentSettings = { ...DEFAULT_SETTINGS };
@@ -60,7 +63,15 @@
       aiExplain: "Explain in Context with AI",
       aiExplaining: "Analyzing context with AI...",
       aiTitle: "AI Context Explanation",
-      aiFailed: "AI explanation failed."
+      aiFailed: "AI explanation failed.",
+      translate: "Translate",
+      translating: "Translating...",
+      translateTitle: "Translate",
+      translateFailed: "Translation failed.",
+      targetLangJa: "Japanese",
+      targetLangEn: "English",
+      targetLangZh: "Chinese",
+      cached: "Cached"
     },
     ja: {
       tooltip: "辞書",
@@ -77,7 +88,15 @@
       aiExplain: "AI で文脈解説",
       aiExplaining: "AI で文脈を分析中...",
       aiTitle: "AI 文脈解説",
-      aiFailed: "AI 解説に失敗しました。"
+      aiFailed: "AI 解説に失敗しました。",
+      translate: "翻訳",
+      translating: "翻訳中...",
+      translateTitle: "翻訳",
+      translateFailed: "翻訳に失敗しました。",
+      targetLangJa: "日本語",
+      targetLangEn: "英語",
+      targetLangZh: "中国語",
+      cached: "キャッシュ"
     }
   };
 
@@ -98,12 +117,21 @@
     if (!raw || typeof raw !== "object") {
       return { ...DEFAULT_SETTINGS };
     }
+    const targetLang = raw.translateTargetLang;
     return {
       enabled: Boolean(raw.enabled),
       tooltipEnabled: raw.tooltipEnabled !== false,
       selectionShortcutEnabled: raw.selectionShortcutEnabled !== false,
-      aiEnabled: Boolean(raw.aiEnabled)
+      aiEnabled: Boolean(raw.aiEnabled),
+      translateEnabled: raw.translateEnabled !== false,
+      translateTargetLang: (targetLang === "ja" || targetLang === "en" || targetLang === "zh")
+        ? targetLang
+        : "ja"
     };
+  }
+
+  function isTranslateActive() {
+    return Boolean(currentSettings.enabled && currentSettings.aiEnabled && currentSettings.translateEnabled);
   }
 
   function isAnyFeatureActive() {
@@ -166,6 +194,17 @@
     ], 13);
   }
 
+  function createTranslateIcon() {
+    return createSvgIcon([
+      "M5 8l6 6",
+      "M4 14l6-6 2-3",
+      "M2 5h12",
+      "M7 2h1",
+      "M22 22l-5-10-5 10",
+      "M14 18h6"
+    ], 13);
+  }
+
   const SHADOW_STYLES = `
     :host {
       all: initial;
@@ -206,26 +245,40 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 10px;
+      padding: 2px;
       border-radius: 999px;
       border: 1px solid var(--pt-border);
       background: var(--pt-bg);
+      color: var(--pt-text);
+      box-shadow: var(--pt-shadow);
+      user-select: none;
+    }
+    .pt-dict-tooltip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
       color: var(--pt-text);
       font-size: 12px;
       font-weight: 600;
       line-height: 1.2;
       cursor: pointer;
-      box-shadow: var(--pt-shadow);
-      user-select: none;
-      transition: transform 0.12s ease, background-color 0.12s ease;
+      transition: background-color 0.12s ease;
     }
-    .pt-dict-tooltip:hover {
+    .pt-dict-tooltip-btn:hover {
       background: var(--pt-bg-subtle);
-      transform: translateY(-1px);
     }
-    .pt-dict-tooltip svg {
+    .pt-dict-tooltip-btn svg {
       color: var(--pt-accent);
+      flex-shrink: 0;
+    }
+    .pt-dict-tooltip-divider {
+      width: 1px;
+      height: 14px;
+      background: var(--pt-border);
       flex-shrink: 0;
     }
     .pt-dict-popover {
@@ -439,6 +492,54 @@
       padding-top: 6px;
       border-top: 1px solid var(--pt-border);
     }
+    .pt-dict-lang-select {
+      height: 26px;
+      padding: 0 6px;
+      border: 1px solid var(--pt-border);
+      border-radius: 6px;
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pt-dict-translate-source {
+      font-size: 12px;
+      color: var(--pt-muted);
+      background: var(--pt-bg-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .pt-dict-translate-output {
+      font-size: 13.5px;
+      color: var(--pt-text);
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .pt-dict-translate-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      color: var(--pt-muted);
+      padding-top: 6px;
+      border-top: 1px solid var(--pt-border);
+    }
+    .pt-dict-cached-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+    }
   `;
 
   function ensureHost() {
@@ -527,14 +628,14 @@
     }
   }
 
-  function readCurrentSelection() {
+  function readCurrentSelection(maxLen = MAX_LOOKUP_LEN) {
     const sel = window.getSelection ? window.getSelection() : null;
     if (!sel || sel.rangeCount === 0) return null;
     if (isEditableTarget(document.activeElement)) return null;
     if (sel.anchorNode && hostEl && hostEl.contains(sel.anchorNode)) return null;
 
     const text = sel.toString().trim();
-    if (!text || text.length > MAX_SELECTION_LEN) return null;
+    if (!text || text.length > maxLen) return null;
 
     let rect = null;
     try {
@@ -564,45 +665,92 @@
       hideTooltip();
       return;
     }
+
+    const canLookup = selectionInfo.text.length <= MAX_LOOKUP_LEN;
+    const canTranslate = isTranslateActive() && selectionInfo.text.length <= MAX_TRANSLATE_LEN;
+    if (!canLookup && !canTranslate) {
+      hideTooltip();
+      return;
+    }
+
     const root = ensureHost();
     if (!root) return;
 
     hideTooltip();
     pendingSelection = selectionInfo;
 
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "pt-dict-tooltip";
-    btn.appendChild(createBookIcon());
-
-    const labelSpan = document.createElement("span");
-    labelSpan.textContent = getLabels().tooltip;
-    btn.appendChild(labelSpan);
+    const labels = getLabels();
+    const pill = document.createElement("div");
+    pill.className = "pt-dict-tooltip";
+    pill.setAttribute("role", "group");
 
     // Prevent clearing selection on mousedown
-    btn.addEventListener("mousedown", (e) => {
+    pill.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
     });
 
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const info = pendingSelection;
-      hideTooltip();
-      if (info) {
-        openPopoverForSelection(info);
-      }
-    });
+    if (canLookup) {
+      const lookupBtn = document.createElement("button");
+      lookupBtn.type = "button";
+      lookupBtn.className = "pt-dict-tooltip-btn";
+      lookupBtn.appendChild(createBookIcon());
 
-    root.appendChild(btn);
-    tooltipEl = btn;
+      const lookupSpan = document.createElement("span");
+      lookupSpan.textContent = labels.tooltip;
+      lookupBtn.appendChild(lookupSpan);
+
+      lookupBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const info = pendingSelection;
+        hideTooltip();
+        if (info) {
+          openPopoverForSelection(info);
+        }
+      });
+
+      pill.appendChild(lookupBtn);
+    }
+
+    if (canLookup && canTranslate) {
+      const divider = document.createElement("span");
+      divider.className = "pt-dict-tooltip-divider";
+      divider.setAttribute("aria-hidden", "true");
+      pill.appendChild(divider);
+    }
+
+    if (canTranslate) {
+      const translateBtn = document.createElement("button");
+      translateBtn.type = "button";
+      translateBtn.className = "pt-dict-tooltip-btn";
+      translateBtn.appendChild(createTranslateIcon());
+
+      const translateSpan = document.createElement("span");
+      translateSpan.textContent = labels.translate;
+      translateBtn.appendChild(translateSpan);
+
+      translateBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const info = pendingSelection;
+        hideTooltip();
+        if (info) {
+          openTranslatePopoverForSelection(info);
+        }
+      });
+
+      pill.appendChild(translateBtn);
+    }
+
+    root.appendChild(pill);
+    tooltipEl = pill;
 
     // Position cleanly ~8px above selection (or below if near top edge)
     const rect = selectionInfo.rect;
-    const btnRect = btn.getBoundingClientRect();
-    const width = btnRect.width || 78;
-    const height = btnRect.height || 28;
+    const pillRect = pill.getBoundingClientRect();
+    const width = pillRect.width || 90;
+    const height = pillRect.height || 28;
     const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 768;
 
@@ -613,8 +761,8 @@
     let left = rect.left + (rect.width - width) / 2;
     left = Math.max(8, Math.min(left, vw - width - 8));
 
-    btn.style.top = `${Math.round(top)}px`;
-    btn.style.left = `${Math.round(left)}px`;
+    pill.style.top = `${Math.round(top)}px`;
+    pill.style.left = `${Math.round(left)}px`;
   }
 
   function positionPopover(card, anchorRect) {
@@ -657,7 +805,7 @@
       if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") return;
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = langCode === "ja" ? "ja-JP" : "en-US";
+      utterance.lang = langCode === "ja" ? "ja-JP" : (langCode === "zh" ? "zh-CN" : "en-US");
       window.speechSynthesis.speak(utterance);
     } catch {}
   }
@@ -686,6 +834,14 @@
     performLookup(selectionInfo.text, {
       context: selectionInfo.contextSentence || "",
       htmlLang: selectionInfo.htmlLang || "",
+      anchorRect: selectionInfo.rect
+    });
+  }
+
+  function openTranslatePopoverForSelection(selectionInfo) {
+    lastPopoverAnchorRect = selectionInfo.rect || lastPopoverAnchorRect;
+    performTranslate(selectionInfo.text, {
+      context: selectionInfo.contextSentence || "",
       anchorRect: selectionInfo.rect
     });
   }
@@ -806,6 +962,19 @@
       msgDiv.className = "pt-dict-status";
       msgDiv.textContent = res.message || labels.noDefinitions;
       shell.body.appendChild(msgDiv);
+      if (isTranslateActive()) {
+        const trBtn = document.createElement("button");
+        trBtn.type = "button";
+        trBtn.className = "pt-dict-ai-btn";
+        trBtn.appendChild(createTranslateIcon());
+        const trSpan = document.createElement("span");
+        trSpan.textContent = labels.translate;
+        trBtn.appendChild(trSpan);
+        trBtn.addEventListener("click", () => {
+          performTranslate(cleanQuery, { context, anchorRect: anchorRect || lastPopoverAnchorRect });
+        });
+        shell.body.appendChild(trBtn);
+      }
       positionPopover(shell.card, anchorRect);
       return;
     }
@@ -816,6 +985,19 @@
       emptyDiv.className = "pt-dict-status";
       emptyDiv.textContent = labels.noDefinitions;
       shell.body.appendChild(emptyDiv);
+      if (isTranslateActive()) {
+        const trBtn = document.createElement("button");
+        trBtn.type = "button";
+        trBtn.className = "pt-dict-ai-btn";
+        trBtn.appendChild(createTranslateIcon());
+        const trSpan = document.createElement("span");
+        trSpan.textContent = labels.translate;
+        trBtn.appendChild(trSpan);
+        trBtn.addEventListener("click", () => {
+          performTranslate(cleanQuery, { context, anchorRect: anchorRect || lastPopoverAnchorRect });
+        });
+        shell.body.appendChild(trBtn);
+      }
       positionPopover(shell.card, anchorRect);
       return;
     }
@@ -877,6 +1059,22 @@
     copyBtn.appendChild(copyTextSpan);
     copyBtn.addEventListener("click", () => copyWordSummary(copyPayload, copyBtn));
     shell.actions.appendChild(copyBtn);
+
+    if (isTranslateActive()) {
+      const headerTranslateBtn = document.createElement("button");
+      headerTranslateBtn.type = "button";
+      headerTranslateBtn.className = "pt-dict-icon-btn";
+      headerTranslateBtn.title = labels.translate;
+      headerTranslateBtn.setAttribute("aria-label", labels.translate);
+      headerTranslateBtn.appendChild(createTranslateIcon());
+      headerTranslateBtn.addEventListener("click", () => {
+        performTranslate(cleanQuery, {
+          context,
+          anchorRect: anchorRect || lastPopoverAnchorRect
+        });
+      });
+      shell.actions.appendChild(headerTranslateBtn);
+    }
 
     shell.actions.appendChild(shell.closeBtn);
 
@@ -1066,6 +1264,166 @@
     positionPopover(shell.card, anchorRect);
   }
 
+  async function performTranslate(text, { targetLang, context = "", anchorRect = null } = {}) {
+    const cleanText = (text || "").trim().slice(0, MAX_TRANSLATE_LEN);
+    if (!cleanText) return;
+
+    const labels = getLabels();
+    const shell = renderPopoverShell(labels.translateTitle, anchorRect);
+    if (!shell) return;
+
+    let activeTargetLang = (targetLang === "ja" || targetLang === "en" || targetLang === "zh")
+      ? targetLang
+      : (currentSettings.translateTargetLang || "ja");
+    let currentTranslatedText = "";
+
+    // Build Translation header: icon + "Translate" + target language <select>
+    shell.titleWrap.replaceChildren();
+    const titleLabel = document.createElement("span");
+    titleLabel.className = "pt-dict-pop-word";
+    titleLabel.style.fontSize = "14px";
+    titleLabel.textContent = labels.translateTitle;
+    shell.titleWrap.appendChild(titleLabel);
+
+    const langSelect = document.createElement("select");
+    langSelect.className = "pt-dict-lang-select";
+    langSelect.setAttribute("aria-label", labels.translateTitle);
+    const langOptions = [
+      { value: "ja", label: labels.targetLangJa },
+      { value: "en", label: labels.targetLangEn },
+      { value: "zh", label: labels.targetLangZh }
+    ];
+    for (const opt of langOptions) {
+      const optionEl = document.createElement("option");
+      optionEl.value = opt.value;
+      optionEl.textContent = opt.label;
+      langSelect.appendChild(optionEl);
+    }
+    langSelect.value = activeTargetLang;
+    shell.titleWrap.appendChild(langSelect);
+
+    // Header actions: Pronounce + Copy + Close
+    shell.actions.replaceChildren();
+
+    const ttsBtn = document.createElement("button");
+    ttsBtn.type = "button";
+    ttsBtn.className = "pt-dict-icon-btn";
+    ttsBtn.title = labels.pronounce;
+    ttsBtn.setAttribute("aria-label", labels.pronounce);
+    ttsBtn.appendChild(createSpeakerIcon());
+    ttsBtn.addEventListener("click", () => {
+      speakWord(currentTranslatedText || cleanText, activeTargetLang);
+    });
+    shell.actions.appendChild(ttsBtn);
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "pt-dict-icon-btn";
+    copyBtn.title = labels.copy;
+    copyBtn.setAttribute("aria-label", labels.copy);
+    copyBtn.appendChild(createCopyIcon());
+    const copyTextSpan = document.createElement("span");
+    copyBtn.appendChild(copyTextSpan);
+    copyBtn.addEventListener("click", () => {
+      copyWordSummary(currentTranslatedText || cleanText, copyBtn);
+    });
+    shell.actions.appendChild(copyBtn);
+
+    shell.actions.appendChild(shell.closeBtn);
+
+    async function runTranslationRequest(nextTargetLang) {
+      const seq = ++activeLookupSeq;
+      activeTargetLang = nextTargetLang;
+      currentTranslatedText = "";
+
+      shell.body.replaceChildren();
+      const sourceDiv = document.createElement("div");
+      sourceDiv.className = "pt-dict-translate-source";
+      sourceDiv.textContent = cleanText;
+      shell.body.appendChild(sourceDiv);
+
+      const statusDiv = document.createElement("div");
+      statusDiv.className = "pt-dict-status";
+      statusDiv.textContent = labels.translating;
+      shell.body.appendChild(statusDiv);
+
+      positionPopover(shell.card, anchorRect);
+
+      let resp = null;
+      try {
+        resp = await new Promise((resolve, reject) => {
+          chrome.runtime.sendMessage(
+            {
+              type: "DICT_TRANSLATE",
+              params: {
+                text: cleanText,
+                targetLang: nextTargetLang,
+                contextSentence: context
+              }
+            },
+            (response) => {
+              if (chrome.runtime?.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+                return;
+              }
+              resolve(response);
+            }
+          );
+        });
+      } catch (err) {
+        if (seq !== activeLookupSeq || !shell.card.isConnected) return;
+        statusDiv.textContent = err?.message || labels.translateFailed;
+        positionPopover(shell.card, anchorRect);
+        return;
+      }
+
+      if (seq !== activeLookupSeq || !shell.card.isConnected) return;
+
+      if (!resp?.success || !resp.result?.text) {
+        statusDiv.textContent = resp?.error || labels.translateFailed;
+        positionPopover(shell.card, anchorRect);
+        return;
+      }
+
+      currentTranslatedText = resp.result.text;
+      shell.body.replaceChildren();
+
+      const previewDiv = document.createElement("div");
+      previewDiv.className = "pt-dict-translate-source";
+      previewDiv.textContent = cleanText;
+      shell.body.appendChild(previewDiv);
+
+      const outputDiv = document.createElement("div");
+      outputDiv.className = "pt-dict-translate-output";
+      outputDiv.textContent = currentTranslatedText;
+      shell.body.appendChild(outputDiv);
+
+      const footerDiv = document.createElement("div");
+      footerDiv.className = "pt-dict-translate-footer";
+
+      const metaSpan = document.createElement("span");
+      const metaParts = [resp.result.provider, resp.result.model].filter(Boolean);
+      metaSpan.textContent = metaParts.join(" · ");
+      footerDiv.appendChild(metaSpan);
+
+      if (resp.result.cached) {
+        const cachedBadge = document.createElement("span");
+        cachedBadge.className = "pt-dict-cached-badge";
+        cachedBadge.textContent = labels.cached;
+        footerDiv.appendChild(cachedBadge);
+      }
+
+      shell.body.appendChild(footerDiv);
+      positionPopover(shell.card, anchorRect);
+    }
+
+    langSelect.addEventListener("change", () => {
+      runTranslationRequest(langSelect.value);
+    });
+
+    await runTranslationRequest(activeTargetLang);
+  }
+
   function tryTriggerFromSelection(explicitText = "") {
     const now = Date.now();
     if (!explicitText && now - lastTriggerAt < DEDUP_WINDOW_MS) {
@@ -1073,7 +1431,7 @@
     }
     lastTriggerAt = now;
 
-    const selInfo = readCurrentSelection();
+    const selInfo = readCurrentSelection(MAX_LOOKUP_LEN);
     if (explicitText) {
       const clean = explicitText.trim();
       if (!clean) return false;
@@ -1089,6 +1447,25 @@
 
     if (!selInfo) return false;
     openPopoverForSelection(selInfo);
+    return true;
+  }
+
+  function tryTranslateFromSelection(explicitText = "") {
+    const selInfo = readCurrentSelection(MAX_TRANSLATE_LEN);
+    if (explicitText) {
+      const clean = explicitText.trim().slice(0, MAX_TRANSLATE_LEN);
+      if (!clean) return false;
+      const useSelRect = selInfo && selInfo.text === clean ? selInfo.rect : null;
+      openTranslatePopoverForSelection({
+        text: clean,
+        contextSentence: selInfo?.contextSentence || "",
+        rect: useSelRect
+      });
+      return true;
+    }
+
+    if (!selInfo) return false;
+    openTranslatePopoverForSelection(selInfo);
     return true;
   }
 
@@ -1108,7 +1485,8 @@
         hideTooltip();
         return;
       }
-      const selInfo = readCurrentSelection();
+      const maxLen = isTranslateActive() ? MAX_TRANSLATE_LEN : MAX_LOOKUP_LEN;
+      const selInfo = readCurrentSelection(maxLen);
       if (!selInfo) {
         hideTooltip();
         return;
@@ -1148,7 +1526,7 @@
     const isShortcut = e.altKey && e.shiftKey && (e.code === "KeyD" || (e.key && e.key.toLowerCase() === "d"));
     if (!isShortcut) return;
 
-    const selInfo = readCurrentSelection();
+    const selInfo = readCurrentSelection(MAX_LOOKUP_LEN);
     if (!selInfo) return;
 
     e.preventDefault();
@@ -1158,13 +1536,24 @@
 
   if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!message || message.type !== "DICT_TRIGGER_SELECTION_LOOKUP") return;
-      if (!currentSettings.enabled) {
-        sendResponse({ success: false, reason: "disabled" });
+      if (!message) return;
+      if (message.type === "DICT_TRIGGER_SELECTION_LOOKUP") {
+        if (!currentSettings.enabled) {
+          sendResponse({ success: false, reason: "disabled" });
+          return;
+        }
+        const triggered = tryTriggerFromSelection(message.text || "");
+        sendResponse({ success: triggered });
         return;
       }
-      const triggered = tryTriggerFromSelection(message.text || "");
-      sendResponse({ success: triggered });
+      if (message.type === "DICT_TRIGGER_SELECTION_TRANSLATE") {
+        if (!isTranslateActive()) {
+          sendResponse({ success: false, reason: "disabled" });
+          return;
+        }
+        const triggered = tryTranslateFromSelection(message.text || "");
+        sendResponse({ success: triggered });
+      }
     });
   }
 
