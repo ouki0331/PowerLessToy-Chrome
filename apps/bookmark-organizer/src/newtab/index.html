@@ -36,12 +36,6 @@
           <kbd id="searchShortcutBadge" class="search-shortcut-kbd" aria-hidden="true">⌘K</kbd>
         </button>
 
-        <!-- Add Group Action in Header (UI-ACTION-001) -->
-        <button id="headerAddGroupBtn" class="btn btn-primary btn-sm" type="button" title="Add Group">
-          <span class="icon-slot" aria-hidden="true"></span>
-          <span class="btn-text">+ Add Group</span>
-        </button>
-
         <!-- More Menu Action (UI-ACTION-001) -->
         <div class="more-menu-wrapper" id="moreMenuWrapper">
           <button id="moreMenuBtn" class="btn btn-ghost btn-sm btn-icon" type="button" title="More Actions" aria-label="More Actions" aria-haspopup="menu" aria-expanded="false">
@@ -310,6 +304,12 @@
                 <span class="dict-pack-status-badge" id="dictPackJaStatus">Not Installed</span>
               </div>
               <div class="dict-pack-details" id="dictPackJaDetails">Core vocabulary with readings and glosses.</div>
+              <div class="dict-progress-wrap" id="dictPackJaProgress" style="display: none;">
+                <div class="dict-progress-bar">
+                  <div class="dict-progress-fill" id="dictPackJaProgressFill" style="width: 0%;"></div>
+                </div>
+                <div class="dict-progress-text" id="dictPackJaProgressText">0%</div>
+              </div>
               <div class="dict-pack-actions">
                 <button type="button" id="dictInstallJaBtn" class="btn btn-primary btn-sm">Install Pack</button>
                 <button type="button" id="dictUninstallJaBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
@@ -326,6 +326,12 @@
                 <span class="dict-pack-status-badge" id="dictPackEnStatus">Not Installed</span>
               </div>
               <div class="dict-pack-details" id="dictPackEnDetails">Definitions, parts of speech, synonyms, and senses.</div>
+              <div class="dict-progress-wrap" id="dictPackEnProgress" style="display: none;">
+                <div class="dict-progress-bar">
+                  <div class="dict-progress-fill" id="dictPackEnProgressFill" style="width: 0%;"></div>
+                </div>
+                <div class="dict-progress-text" id="dictPackEnProgressText">0%</div>
+              </div>
               <div class="dict-pack-actions">
                 <button type="button" id="dictInstallEnBtn" class="btn btn-primary btn-sm">Install Pack</button>
                 <button type="button" id="dictUninstallEnBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
@@ -336,7 +342,7 @@
 
         <!-- Preferences Section -->
         <div class="dict-section">
-          <h3 class="dict-section-title">Lookup Preferences</h3>
+          <h3 class="dict-section-title" id="dictLookupPrefsHeader">Lookup Preferences</h3>
           <div class="dict-form-row">
             <label class="form-label" id="dictDefaultLangLabel" for="dictDefaultLangSelect">Default Source Language</label>
             <select id="dictDefaultLangSelect" class="form-input">
@@ -353,6 +359,28 @@
             </div>
             <label class="switch">
               <input type="checkbox" id="dictContextMenuToggle">
+              <span class="slider round"></span>
+            </label>
+          </div>
+
+          <div class="dict-toggle-row" style="margin-top: 10px;">
+            <div>
+              <div class="dict-setting-label" id="dictTooltipToggleLabel">Show floating lookup button on text selection</div>
+              <div class="dict-setting-desc" id="dictTooltipDesc">Display a compact Lookup button when you highlight text on any webpage.</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="dictTooltipToggle">
+              <span class="slider round"></span>
+            </label>
+          </div>
+
+          <div class="dict-toggle-row" style="margin-top: 10px;">
+            <div>
+              <div class="dict-setting-label" id="dictSelectionShortcutToggleLabel">Enable quick-lookup shortcut (Alt+Shift+D)</div>
+              <div class="dict-setting-desc" id="dictSelectionShortcutDesc">Press Alt+Shift+D while text is selected to open an inline dictionary popover.</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="dictSelectionShortcutToggle">
               <span class="slider round"></span>
             </label>
           </div>

@@ -457,11 +457,352 @@ export async function uninstallPack(packId) {
   });
 }
 
+const EN_IRREGULAR_MAP = {
+  went: ["go"], going: ["go"], goes: ["go"], gone: ["go"],
+  better: ["good"], best: ["good"],
+  worse: ["bad"], worst: ["bad"],
+  was: ["be"], were: ["be"], been: ["be"], am: ["be"], is: ["be"], are: ["be"],
+  had: ["have"], has: ["have"], having: ["have"],
+  did: ["do"], done: ["do"], does: ["do"],
+  said: ["say"],
+  made: ["make"],
+  took: ["take"], taken: ["take"],
+  saw: ["see"], seen: ["see"],
+  came: ["come"],
+  knew: ["know"], known: ["know"],
+  got: ["get"], gotten: ["get"],
+  gave: ["give"], given: ["give"],
+  found: ["find"],
+  thought: ["think"],
+  told: ["tell"],
+  became: ["become"],
+  left: ["leave"],
+  felt: ["feel"],
+  brought: ["bring"],
+  began: ["begin"], begun: ["begin"],
+  kept: ["keep"],
+  held: ["hold"],
+  wrote: ["write"], written: ["write"],
+  stood: ["stand"],
+  heard: ["hear"],
+  meant: ["mean"],
+  met: ["meet"],
+  ran: ["run"],
+  paid: ["pay"],
+  sat: ["sit"],
+  spoke: ["speak"], spoken: ["speak"],
+  children: ["child"],
+  men: ["man"],
+  women: ["woman"],
+  mice: ["mouse"],
+  feet: ["foot"],
+  teeth: ["tooth"]
+};
+
+const JA_GODAN_I_TO_U = {
+  "い": "う",
+  "き": "く",
+  "ぎ": "ぐ",
+  "し": "す",
+  "ち": "つ",
+  "に": "ぬ",
+  "び": "ぶ",
+  "み": "む",
+  "り": "る"
+};
+
+const JA_GODAN_A_TO_U = {
+  "か": "く",
+  "が": "ぐ",
+  "さ": "す",
+  "た": "つ",
+  "な": "ぬ",
+  "ば": "ぶ",
+  "ま": "む",
+  "ら": "る",
+  "わ": "う"
+};
+
+function addEnLemmaCandidates(w, add) {
+  if (EN_IRREGULAR_MAP[w]) {
+    for (const base of EN_IRREGULAR_MAP[w]) add(base);
+  }
+
+  // Plurals & 3rd-person singular
+  if (w.endsWith("ies") && w.length > 4) {
+    add(`${w.slice(0, -3)}y`);
+  }
+  if (w.endsWith("ves") && w.length > 4) {
+    add(`${w.slice(0, -3)}f`);
+    add(`${w.slice(0, -3)}fe`);
+  }
+  if (w.endsWith("es") && w.length > 3) {
+    add(w.slice(0, -2));
+  }
+  if (w.endsWith("s") && !w.endsWith("ss") && w.length > 2) {
+    add(w.slice(0, -1));
+  }
+
+  // Past & past participle
+  if (w.endsWith("ied") && w.length > 4) {
+    add(`${w.slice(0, -3)}y`);
+  }
+  if (w.endsWith("ed") && w.length > 3) {
+    const stem = w.slice(0, -2);
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      add(stem.slice(0, -1));
+    }
+    add(stem);
+    add(`${stem}e`);
+  }
+
+  // Progressive / gerund
+  if (w.endsWith("ying") && w.length > 4) {
+    add(`${w.slice(0, -4)}ie`);
+  }
+  if (w.endsWith("ing") && w.length > 4) {
+    const stem = w.slice(0, -3);
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      add(stem.slice(0, -1));
+    }
+    add(stem);
+    add(`${stem}e`);
+  }
+
+  // Comparatives & superlatives
+  if (w.endsWith("ier") && w.length > 4) {
+    add(`${w.slice(0, -3)}y`);
+  }
+  if (w.endsWith("iest") && w.length > 5) {
+    add(`${w.slice(0, -4)}y`);
+  }
+  if (w.endsWith("er") && w.length > 3) {
+    const stem = w.slice(0, -2);
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      add(stem.slice(0, -1));
+    }
+    add(stem);
+    add(`${stem}e`);
+  }
+  if (w.endsWith("est") && w.length > 4) {
+    const stem = w.slice(0, -3);
+    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      add(stem.slice(0, -1));
+    }
+    add(stem);
+    add(`${stem}e`);
+  }
+}
+
+function addJaVerbStemCandidates(stem, add) {
+  if (!stem) return;
+  add(`${stem}る`);
+  const last = stem[stem.length - 1];
+  if (JA_GODAN_I_TO_U[last]) {
+    add(stem.slice(0, -1) + JA_GODAN_I_TO_U[last]);
+  }
+  for (const u of ["う", "く", "す", "つ", "ぬ", "ぶ", "む"]) {
+    add(`${stem}${u}`);
+  }
+}
+
+function addJaLemmaCandidates(w, add) {
+  // Suru-verb irregulars & compound nouns (e.g. 勉強しました -> 勉強する, 勉強)
+  const suruSuffixes = [
+    "しませんでした", "しません", "しました", "しています", "していた",
+    "している", "します", "しなかった", "しない", "した", "して", "する"
+  ];
+  for (const suffix of suruSuffixes) {
+    if (w === suffix) {
+      add("する");
+      break;
+    }
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      const prefix = w.slice(0, -suffix.length);
+      add(`${prefix}する`);
+      add(prefix);
+    }
+  }
+
+  // Kuru irregulars
+  const kuruMap = {
+    "きました": ["来る", "くる"],
+    "きません": ["来る", "くる"],
+    "きませんでした": ["来る", "くる"],
+    "きます": ["来る", "くる"],
+    "きて": ["来る", "くる"],
+    "きた": ["来る", "くる"],
+    "こない": ["来る", "くる"],
+    "こなかった": ["来る", "くる"],
+    "来ました": ["来る"],
+    "来ません": ["来る"],
+    "来ませんでした": ["来る"],
+    "来ます": ["来る"],
+    "来て": ["来る"],
+    "来た": ["来る"],
+    "来ない": ["来る"],
+    "来なかった": ["来る"]
+  };
+  if (kuruMap[w]) {
+    for (const base of kuruMap[w]) add(base);
+  }
+
+  // Polite masu forms
+  for (const suffix of ["ませんでした", "ました", "ません", "ます"]) {
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      addJaVerbStemCandidates(w.slice(0, -suffix.length), add);
+      break;
+    }
+  }
+
+  // Te / Ta forms (ordered longest first)
+  for (const suffix of ["ていました", "ていません", "ています", "ていた", "ている", "ていない", "て", "た"]) {
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      const stem = w.slice(0, -suffix.length);
+      if (stem === "いっ") add("いく");
+      if (stem === "行っ") add("行く");
+      add(`${stem}る`);
+      if (stem.endsWith("っ") && stem.length > 1) {
+        const root = stem.slice(0, -1);
+        for (const u of ["う", "つ", "る"]) add(`${root}${u}`);
+      } else if (stem.endsWith("い") && stem.length > 1) {
+        add(`${stem.slice(0, -1)}く`);
+      } else if (stem.endsWith("し") && stem.length > 1) {
+        add(`${stem.slice(0, -1)}す`);
+      }
+      break;
+    }
+  }
+
+  for (const suffix of ["でいます", "でいた", "でいる", "で", "だ"]) {
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      const stem = w.slice(0, -suffix.length);
+      if (stem.endsWith("ん") && stem.length > 1) {
+        const root = stem.slice(0, -1);
+        for (const u of ["む", "ぶ", "ぬ"]) add(`${root}${u}`);
+      } else if (stem.endsWith("い") && stem.length > 1) {
+        add(`${stem.slice(0, -1)}ぐ`);
+      }
+      break;
+    }
+  }
+
+  // Plain negative (ない / なかった)
+  for (const suffix of ["なかった", "ない"]) {
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      const stem = w.slice(0, -suffix.length);
+      add(`${stem}る`);
+      const last = stem[stem.length - 1];
+      if (JA_GODAN_A_TO_U[last]) {
+        add(stem.slice(0, -1) + JA_GODAN_A_TO_U[last]);
+      }
+      break;
+    }
+  }
+
+  // I-adjective de-inflections
+  if (w === "よかった" || w === "よくない" || w === "よくなかった" || w === "よくて") {
+    add("よい");
+    add("いい");
+  }
+  for (const suffix of ["くなかった", "かった", "くない", "くて"]) {
+    if (w.endsWith(suffix) && w.length > suffix.length) {
+      add(`${w.slice(0, -suffix.length)}い`);
+      break;
+    }
+  }
+}
+
 /**
- * Point lookup for words using IndexedDB multi-entry index (O(1) memory per query).
+ * Generate ordered base-form (lemma) candidates for an inflected English or Japanese word.
+ */
+export function generateLemmaCandidates(rawWord, lang = null) {
+  const w = (rawWord || "").trim().toLowerCase();
+  if (!w || w.length < 2) return [];
+
+  const candidates = new Set();
+  const add = (c) => {
+    if (c && c !== w && c.length >= 1) {
+      candidates.add(c);
+    }
+  };
+
+  const resolvedLang = lang || (/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(w) ? "ja" : "en");
+
+  if (resolvedLang === "en") {
+    addEnLemmaCandidates(w, add);
+  } else if (resolvedLang === "ja") {
+    addJaLemmaCandidates(w, add);
+  }
+
+  return Array.from(candidates);
+}
+
+function filterAndSortEntries(results, activeVersionMap, packLangMap, lang) {
+  let filtered = (results || []).filter((r) => {
+    const activeVer = activeVersionMap.get(r.packId);
+    return !activeVer || r.version === activeVer;
+  });
+
+  if (lang) {
+    filtered = filtered.filter((r) => (r.language || packLangMap.get(r.packId)) === lang);
+  }
+
+  filtered.sort((a, b) => (b.common ? 1 : 0) - (a.common ? 1 : 0));
+  return filtered;
+}
+
+function queryLookupKeysExact(index, key) {
+  return new Promise((resolve, reject) => {
+    const req = index.getAll(IDBKeyRange.only(key));
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function queryLookupKeysPrefix(index, prefix, activeVersionMap, packLangMap, lang, limit) {
+  return new Promise((resolve, reject) => {
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+    const req = index.openCursor(range);
+    const seenIds = new Set();
+    const collected = [];
+    let scanned = 0;
+    const maxScan = Math.max(200, limit * 25);
+
+    req.onsuccess = (e) => {
+      const cursor = e.target.result;
+      if (!cursor || scanned >= maxScan) {
+        collected.sort((a, b) => {
+          const commonDiff = (b.common ? 1 : 0) - (a.common ? 1 : 0);
+          if (commonDiff !== 0) return commonDiff;
+          return (a.word || "").length - (b.word || "").length;
+        });
+        resolve(collected.slice(0, limit));
+        return;
+      }
+
+      scanned++;
+      const r = cursor.value;
+      const activeVer = activeVersionMap.get(r.packId);
+      const isActive = !activeVer || r.version === activeVer;
+      const matchesLang = !lang || (r.language || packLangMap.get(r.packId)) === lang;
+
+      if (isActive && matchesLang && !seenIds.has(r.id)) {
+        seenIds.add(r.id);
+        collected.push({ ...r, matchType: "prefix" });
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/**
+ * Point lookup for words using IndexedDB multi-entry index (O(1) memory per query),
+ * with automatic lemma de-inflection and prefix-suggestion fallbacks.
  * Only returns entries belonging to currently active pack versions!
  */
-export async function lookupWord(rawWord, { lang = null, limit = 10 } = {}) {
+export async function lookupWord(rawWord, { lang = null, limit = 10, allowPrefix = true } = {}) {
   const word = (rawWord || "").trim().toLowerCase();
   if (!word) return [];
 
@@ -480,30 +821,36 @@ export async function lookupWord(rawWord, { lang = null, limit = 10 } = {}) {
     }
   }
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DICT_STORES.ENTRIES, "readonly");
-    const store = tx.objectStore(DICT_STORES.ENTRIES);
-    const index = store.index("lookupKeys");
-    const req = index.getAll(IDBKeyRange.only(word));
+  const tx = db.transaction(DICT_STORES.ENTRIES, "readonly");
+  const store = tx.objectStore(DICT_STORES.ENTRIES);
+  const index = store.index("lookupKeys");
 
-    req.onsuccess = () => {
-      let results = req.result || [];
-      // Filter strictly by active pack version
-      results = results.filter((r) => {
-        const activeVer = activeVersionMap.get(r.packId);
-        // If activeVersion is set, only match active version. If not set (legacy), allow.
-        return !activeVer || r.version === activeVer;
-      });
+  // 1. Exact lookup
+  const exactRaw = await queryLookupKeysExact(index, word);
+  const exactHits = filterAndSortEntries(exactRaw, activeVersionMap, packLangMap, lang);
+  if (exactHits.length > 0) {
+    return exactHits.slice(0, limit);
+  }
 
-      if (lang) {
-        results = results.filter((r) => (r.language || packLangMap.get(r.packId)) === lang);
-      }
-      // Prioritize common entries
-      results.sort((a, b) => (b.common ? 1 : 0) - (a.common ? 1 : 0));
-      resolve(results.slice(0, limit));
-    };
-    req.onerror = () => reject(req.error);
-  });
+  // 2. Lemma / de-inflection fallback
+  const candidates = generateLemmaCandidates(word, lang);
+  for (const candidate of candidates) {
+    const candidateRaw = await queryLookupKeysExact(index, candidate);
+    const candidateHits = filterAndSortEntries(candidateRaw, activeVersionMap, packLangMap, lang);
+    if (candidateHits.length > 0) {
+      return candidateHits.slice(0, limit).map((entry) => ({
+        ...entry,
+        matchedForm: candidate
+      }));
+    }
+  }
+
+  // 3. Prefix suggestion fallback
+  if (allowPrefix && word.length >= 2) {
+    return await queryLookupKeysPrefix(index, word, activeVersionMap, packLangMap, lang, limit);
+  }
+
+  return [];
 }
 
 /**

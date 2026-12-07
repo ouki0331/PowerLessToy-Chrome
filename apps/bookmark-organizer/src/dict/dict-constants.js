@@ -26,6 +26,8 @@ export const DEFAULT_DICT_SETTINGS = {
   defaultSourceLang: "auto", // "auto" | "ja" | "en"
   uiLang: "auto", // "auto" | "ja" | "en"
   contextMenuEnabled: false,
+  tooltipEnabled: true,
+  selectionShortcutEnabled: true,
   aiEnabled: false,
   aiProvider: "gemini", // "gemini" | "openai"
   aiModel: "gemini-1.5-flash",

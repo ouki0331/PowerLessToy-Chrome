@@ -169,7 +169,6 @@ const elements = {
   get moreMenuBtn() { return el("moreMenuBtn"); },
   get moreMenuIcon() { return el("moreMenuIcon"); },
   get moreMenuDropdown() { return el("moreMenuDropdown"); },
-  get headerAddGroupBtn() { return el("headerAddGroupBtn"); },
   get shortcutsBtn() { return el("shortcutsBtn"); },
   get shortcutsBtnIcon() { return el("shortcutsBtnIcon"); },
   get shortcutsBtnText() { return el("shortcutsBtnText"); },
@@ -182,13 +181,28 @@ const elements = {
   get dictModalTitle() { return el("dictModalTitle"); },
   get dictMasterToggle() { return el("dictMasterToggle"); },
   get dictPackJaStatus() { return el("dictPackJaStatus"); },
+  get dictPackJaProgress() { return el("dictPackJaProgress"); },
+  get dictPackJaProgressFill() { return el("dictPackJaProgressFill"); },
+  get dictPackJaProgressText() { return el("dictPackJaProgressText"); },
   get dictInstallJaBtn() { return el("dictInstallJaBtn"); },
   get dictUninstallJaBtn() { return el("dictUninstallJaBtn"); },
   get dictPackEnStatus() { return el("dictPackEnStatus"); },
+  get dictPackEnProgress() { return el("dictPackEnProgress"); },
+  get dictPackEnProgressFill() { return el("dictPackEnProgressFill"); },
+  get dictPackEnProgressText() { return el("dictPackEnProgressText"); },
   get dictInstallEnBtn() { return el("dictInstallEnBtn"); },
   get dictUninstallEnBtn() { return el("dictUninstallEnBtn"); },
   get dictDefaultLangSelect() { return el("dictDefaultLangSelect"); },
   get dictContextMenuToggle() { return el("dictContextMenuToggle"); },
+  get dictTooltipToggle() { return el("dictTooltipToggle"); },
+  get dictSelectionShortcutToggle() { return el("dictSelectionShortcutToggle"); },
+  get dictLookupPrefsHeader() { return el("dictLookupPrefsHeader"); },
+  get dictContextMenuToggleLabel() { return el("dictContextMenuToggleLabel"); },
+  get dictContextMenuDesc() { return el("dictContextMenuDesc"); },
+  get dictTooltipToggleLabel() { return el("dictTooltipToggleLabel"); },
+  get dictTooltipDesc() { return el("dictTooltipDesc"); },
+  get dictSelectionShortcutToggleLabel() { return el("dictSelectionShortcutToggleLabel"); },
+  get dictSelectionShortcutDesc() { return el("dictSelectionShortcutDesc"); },
   get dictAiToggle() { return el("dictAiToggle"); },
   get dictAiSettingsFields() { return el("dictAiSettingsFields"); },
   get dictAiProviderSelect() { return el("dictAiProviderSelect"); },
@@ -421,8 +435,6 @@ function initStaticIcons() {
   if (elements.closeSearchIcon) renderSvgIcon(elements.closeSearchIcon, SVG_ICONS.close);
 
   if (elements.moreMenuIcon) renderSvgIcon(elements.moreMenuIcon, SVG_ICONS.moreHorizontal);
-  const headerAddGrpIcon = elements.headerAddGroupBtn?.querySelector(".icon-slot");
-  if (headerAddGrpIcon) renderSvgIcon(headerAddGrpIcon, SVG_ICONS.circlePlus);
   if (elements.shortcutsBtnIcon) renderSvgIcon(elements.shortcutsBtnIcon, SVG_ICONS.settings);
   if (elements.dictSettingsBtnIcon) renderSvgIcon(elements.dictSettingsBtnIcon, SVG_ICONS.book);
   if (elements.dictModalCloseBtn?.querySelector(".icon-slot")) renderSvgIcon(elements.dictModalCloseBtn.querySelector(".icon-slot"), SVG_ICONS.close);
@@ -437,6 +449,13 @@ function updateI18nLabels() {
   if (elements.currentLangLabel) elements.currentLangLabel.textContent = lang.toUpperCase();
   if (elements.dictSettingsBtnText) elements.dictSettingsBtnText.textContent = t("moreDictSettings");
   if (elements.dictModalTitle) elements.dictModalTitle.textContent = t("dictModalTitle");
+  if (elements.dictLookupPrefsHeader) elements.dictLookupPrefsHeader.textContent = t("dictLookupPrefsHeader");
+  if (elements.dictContextMenuToggleLabel) elements.dictContextMenuToggleLabel.textContent = t("dictContextMenuToggle");
+  if (elements.dictContextMenuDesc) elements.dictContextMenuDesc.textContent = t("dictContextMenuDesc");
+  if (elements.dictTooltipToggleLabel) elements.dictTooltipToggleLabel.textContent = t("dictTooltipToggle");
+  if (elements.dictTooltipDesc) elements.dictTooltipDesc.textContent = t("dictTooltipDesc");
+  if (elements.dictSelectionShortcutToggleLabel) elements.dictSelectionShortcutToggleLabel.textContent = t("dictSelectionShortcutToggle");
+  if (elements.dictSelectionShortcutDesc) elements.dictSelectionShortcutDesc.textContent = t("dictSelectionShortcutDesc");
   if (elements.brandTitle) elements.brandTitle.textContent = t("appTitle");
   if (elements.tagline) elements.tagline.textContent = t("tagline");
   if (elements.manageBtnText) elements.manageBtnText.textContent = state.isManageMode ? t("doneManaging") : t("manageMode");
@@ -580,12 +599,6 @@ function setupEventListeners() {
     });
   }
 
-  // Header Add Group Action (UI-ACTION-001)
-  elements.headerAddGroupBtn?.addEventListener("click", () => {
-    const activeCat = getActiveCategory();
-    if (activeCat) openAddGroupModal(activeCat.id);
-  });
-
   // Dock Theme Button (UI-ACTION-001)
   elements.dockThemeBtn?.addEventListener("click", () => {
     openThemeModal();
@@ -628,6 +641,14 @@ function setupEventListeners() {
 
   elements.dictContextMenuToggle?.addEventListener("change", async (e) => {
     await saveDictSettings({ contextMenuEnabled: e.target.checked });
+  });
+
+  elements.dictTooltipToggle?.addEventListener("change", async (e) => {
+    await saveDictSettings({ tooltipEnabled: e.target.checked });
+  });
+
+  elements.dictSelectionShortcutToggle?.addEventListener("change", async (e) => {
+    await saveDictSettings({ selectionShortcutEnabled: e.target.checked });
   });
 
   elements.dictAiToggle?.addEventListener("change", async (e) => {
@@ -2726,9 +2747,26 @@ function setupCardDropEvents(card, group) {
 
       try {
         const movedLink = await moveLink(state.data, linkId, group.id, revision);
+        let removedSourceGroupName = null;
+
+        if (sourceGroupId) {
+          const remainingLinksInSource = (state.data.links || []).filter(
+            (l) => l && l.groupId === sourceGroupId
+          ).length;
+          if (remainingLinksInSource === 0) {
+            const sourceGroup = (state.data.groups || []).find((g) => g && g.id === sourceGroupId);
+            removedSourceGroupName = sourceGroup?.name || "";
+            await deleteGroup(state.data, sourceGroupId);
+          }
+        }
+
         await renderGroups();
         renderPinnedShelf();
-        announceA11y(t("linkMoved", movedLink.name, group.name));
+        if (removedSourceGroupName !== null) {
+          announceA11y(t("linkMovedAndEmptyGroupRemoved", movedLink.name, group.name, removedSourceGroupName));
+        } else {
+          announceA11y(t("linkMoved", movedLink.name, group.name));
+        }
       } catch (err) {
         console.error("Failed to move link on drop:", err);
       }
@@ -4204,6 +4242,14 @@ async function openDictSettingsModal() {
     elements.dictContextMenuToggle.checked = Boolean(settings.contextMenuEnabled);
   }
 
+  if (elements.dictTooltipToggle) {
+    elements.dictTooltipToggle.checked = settings.tooltipEnabled !== false;
+  }
+
+  if (elements.dictSelectionShortcutToggle) {
+    elements.dictSelectionShortcutToggle.checked = settings.selectionShortcutEnabled !== false;
+  }
+
   if (elements.dictAiToggle) {
     elements.dictAiToggle.checked = Boolean(settings.aiEnabled);
   }
@@ -4262,10 +4308,17 @@ function closeDictSettingsModal() {
 async function handleInstallPack(packId) {
   const lang = packId === "ja_jmdict" ? "ja" : "en";
   const btn = lang === "ja" ? elements.dictInstallJaBtn : elements.dictInstallEnBtn;
+  const progressWrap = lang === "ja" ? elements.dictPackJaProgress : elements.dictPackEnProgress;
+  const progressFill = lang === "ja" ? elements.dictPackJaProgressFill : elements.dictPackEnProgressFill;
+  const progressText = lang === "ja" ? elements.dictPackJaProgressText : elements.dictPackEnProgressText;
+
   if (btn) {
     btn.disabled = true;
     btn.textContent = t("dictInstalling");
   }
+  if (progressWrap) progressWrap.style.display = "flex";
+  if (progressFill) progressFill.style.width = "0%";
+  if (progressText) progressText.textContent = "0%";
 
   try {
     const manifestUrl = chrome.runtime.getURL("src/dict/packs/manifest.json");
@@ -4282,8 +4335,11 @@ async function handleInstallPack(packId) {
       return await res.text();
     }, {
       onProgress: (current, total) => {
+        const safeTotal = Math.max(1, Number(total) || 1);
+        const pct = Math.min(100, Math.round((current / safeTotal) * 100));
+        if (progressFill) progressFill.style.width = `${pct}%`;
+        if (progressText) progressText.textContent = `${pct}% (${current}/${total})`;
         if (btn) {
-          const pct = Math.round((current / total) * 100);
           btn.textContent = `${t("dictInstalling")} (${pct}%)`;
         }
       }
@@ -4306,6 +4362,8 @@ async function handleInstallPack(packId) {
     const installedPacks = await getInstalledPacks().catch(() => []);
     const isInstalled = installedPacks.some((p) => p.packId === packId);
     updatePackUI(lang, isInstalled);
+    if (progressWrap) progressWrap.style.display = "none";
+    if (progressFill) progressFill.style.width = "0%";
     if (btn) {
       btn.disabled = false;
       btn.textContent = isInstalled ? (t("dictReinstallBtn") || "Reinstall") : (t("dictInstallBtn") || "Install Pack");

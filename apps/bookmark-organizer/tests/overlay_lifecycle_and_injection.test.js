@@ -11,8 +11,18 @@ import {
   handleTriggerOverlay,
   executeInjectionWithRetry,
   fallbackToNewtabSearch,
-  findExistingWorkbenchTab
+  findExistingWorkbenchTab,
+  updateTabBookmarkIcon,
+  DEFAULT_ACTION_ICONS,
+  BOOKMARKED_ACTION_ICONS,
+  DEFAULT_ACTION_TITLE
 } from "../src/background/index.js";
+import {
+  loadWorkbenchData,
+  addGroup,
+  addLink,
+  _resetMemoryStore
+} from "../src/newtab/storage.js";
 import { buildTarget } from "../scripts/build-extension.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -655,5 +665,100 @@ describe("Background Dispatch & Service Worker Stability (v0.4.1 Fixes)", () => 
       updatedTabs[0].opts.url,
       "chrome-extension://mock-id/src/newtab/index.html#export"
     );
+  });
+
+  describe("Toolbar Bookmarked Icon State (updateTabBookmarkIcon)", () => {
+    let iconCalls = [];
+    let titleCalls = [];
+
+    beforeEach(() => {
+      _resetMemoryStore();
+      iconCalls = [];
+      titleCalls = [];
+      globalThis.chrome = {
+        runtime: {
+          getURL: (p) => `chrome-extension://mock-id/${p}`
+        },
+        action: {
+          setIcon: async (opts) => {
+            iconCalls.push(opts);
+          },
+          setTitle: async (opts) => {
+            titleCalls.push(opts);
+          }
+        },
+        tabs: {
+          get: async (tabId) => ({ id: tabId, url: "https://example.com" })
+        }
+      };
+    });
+
+    it("sets BOOKMARKED_ACTION_ICONS and location tooltip for bookmarked URL even with tracking params", async () => {
+      const data = await loadWorkbenchData();
+      const cat = data.categories[0];
+      const grp = await addGroup(data, cat.id, "Core Docs");
+      await addLink(data, grp.id, {
+        name: "API Reference",
+        url: "https://docs.example.com/guide",
+        badge: "DOCS"
+      });
+
+      const res = await updateTabBookmarkIcon(42, {
+        id: 42,
+        url: "https://docs.example.com/guide/?utm_source=newsletter&fbclid=123"
+      });
+
+      assert.equal(res.bookmarked, true);
+      assert.equal(iconCalls.length, 1);
+      assert.deepEqual(iconCalls[0], { tabId: 42, path: BOOKMARKED_ACTION_ICONS });
+      assert.equal(titleCalls.length, 1);
+      assert.deepEqual(titleCalls[0], {
+        tabId: 42,
+        title: `Bookmarked in ${cat.name} › Core Docs`
+      });
+    });
+
+    it("sets DEFAULT_ACTION_ICONS and default title for non-bookmarked URL", async () => {
+      await loadWorkbenchData();
+
+      const res = await updateTabBookmarkIcon(77, {
+        id: 77,
+        url: "https://unbookmarked.example.org/page"
+      });
+
+      assert.equal(res.bookmarked, false);
+      assert.equal(iconCalls.length, 1);
+      assert.deepEqual(iconCalls[0], { tabId: 77, path: DEFAULT_ACTION_ICONS });
+      assert.equal(titleCalls.length, 1);
+      assert.deepEqual(titleCalls[0], {
+        tabId: 77,
+        title: DEFAULT_ACTION_TITLE
+      });
+    });
+
+    it("sets DEFAULT_ACTION_ICONS and default title for restricted and Bookmark Organizer URLs", async () => {
+      const data = await loadWorkbenchData();
+      const grp = await addGroup(data, data.categories[0].id, "Internal");
+      await addLink(data, grp.id, {
+        name: "Extensions",
+        url: "chrome://extensions"
+      });
+
+      const restrictedRes = await updateTabBookmarkIcon(88, {
+        id: 88,
+        url: "chrome://extensions"
+      });
+      assert.equal(restrictedRes.bookmarked, false);
+      assert.deepEqual(iconCalls[0], { tabId: 88, path: DEFAULT_ACTION_ICONS });
+      assert.deepEqual(titleCalls[0], { tabId: 88, title: DEFAULT_ACTION_TITLE });
+
+      const selfRes = await updateTabBookmarkIcon(89, {
+        id: 89,
+        url: "chrome-extension://mock-id/src/newtab/index.html"
+      });
+      assert.equal(selfRes.bookmarked, false);
+      assert.deepEqual(iconCalls[1], { tabId: 89, path: DEFAULT_ACTION_ICONS });
+      assert.deepEqual(titleCalls[1], { tabId: 89, title: DEFAULT_ACTION_TITLE });
+    });
   });
 });

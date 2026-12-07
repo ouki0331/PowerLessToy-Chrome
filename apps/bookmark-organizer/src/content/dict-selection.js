@@ -1,0 +1,1207 @@
+/**
+ * Selection Tooltip & Inline Dictionary Popover Content Script (Dictionary v2)
+ *
+ * - Isolated inside Shadow DOM (#powerless-toy-dict-host) so host page CSS never leaks.
+ * - Zero DOM creation and zero overhead when disabled in Dictionary Settings.
+ * - Supports floating lookup button on text selection (works on copy-blocked sites),
+ *   Alt+Shift+D quick-lookup shortcut (with 300ms dedup against chrome.commands),
+ *   and context-menu inline popover routing.
+ * - Strictly English (en) and Japanese (ja) UI labels only.
+ */
+
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+
+  if (window.__POWERLESS_TOY_DICT_SELECTION_INITIALIZED__) {
+    return;
+  }
+  window.__POWERLESS_TOY_DICT_SELECTION_INITIALIZED__ = true;
+
+  const SETTINGS_KEY = "powerless_toy_dict_settings";
+  const LANG_KEY = "powerless_toy_lang";
+  const HOST_ID = "powerless-toy-dict-host";
+  const DEDUP_WINDOW_MS = 300;
+  const MAX_SELECTION_LEN = 80;
+
+  const DEFAULT_SETTINGS = {
+    enabled: false,
+    tooltipEnabled: true,
+    selectionShortcutEnabled: true,
+    aiEnabled: false
+  };
+
+  let currentSettings = { ...DEFAULT_SETTINGS };
+  let currentUiLang = resolveFallbackLang();
+  let hostEl = null;
+  let shadowRoot = null;
+  let tooltipEl = null;
+  let popoverEl = null;
+
+  let pendingSelection = null; // { text, contextSentence, htmlLang, rect }
+  let activeLookupSeq = 0;
+  let lastTriggerAt = 0;
+  let lastPopoverAnchorRect = null;
+
+  const LABELS = {
+    en: {
+      tooltip: "Lookup",
+      loading: "Looking up...",
+      close: "Close",
+      pronounce: "Pronounce",
+      copy: "Copy",
+      copied: "Copied",
+      baseFormOf: (q) => `Base form of "${q}"`,
+      prefixMatchFor: (q) => `Closest matches for "${q}"`,
+      synonyms: "Synonyms",
+      noDefinitions: "No dictionary definitions found for this word.",
+      searchFailed: "Dictionary lookup failed.",
+      aiExplain: "Explain in Context with AI",
+      aiExplaining: "Analyzing context with AI...",
+      aiTitle: "AI Context Explanation",
+      aiFailed: "AI explanation failed."
+    },
+    ja: {
+      tooltip: "辞書",
+      loading: "検索中...",
+      close: "閉じる",
+      pronounce: "発音",
+      copy: "コピー",
+      copied: "コピー済み",
+      baseFormOf: (q) => `「${q}」の基本形`,
+      prefixMatchFor: (q) => `「${q}」の前方一致`,
+      synonyms: "類義語",
+      noDefinitions: "この単語の辞書定義が見つかりませんでした。",
+      searchFailed: "辞書検索に失敗しました。",
+      aiExplain: "AI で文脈解説",
+      aiExplaining: "AI で文脈を分析中...",
+      aiTitle: "AI 文脈解説",
+      aiFailed: "AI 解説に失敗しました。"
+    }
+  };
+
+  function resolveFallbackLang() {
+    try {
+      const nav = (navigator.language || "en").toLowerCase();
+      return nav.startsWith("ja") ? "ja" : "en";
+    } catch {
+      return "en";
+    }
+  }
+
+  function getLabels() {
+    return currentUiLang === "ja" ? LABELS.ja : LABELS.en;
+  }
+
+  function mergeSettings(raw) {
+    if (!raw || typeof raw !== "object") {
+      return { ...DEFAULT_SETTINGS };
+    }
+    return {
+      enabled: Boolean(raw.enabled),
+      tooltipEnabled: raw.tooltipEnabled !== false,
+      selectionShortcutEnabled: raw.selectionShortcutEnabled !== false,
+      aiEnabled: Boolean(raw.aiEnabled)
+    };
+  }
+
+  function isAnyFeatureActive() {
+    return Boolean(
+      currentSettings.enabled &&
+      (currentSettings.tooltipEnabled || currentSettings.selectionShortcutEnabled)
+    );
+  }
+
+  function createSvgIcon(paths, size = 14) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of paths) {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    }
+    return svg;
+  }
+
+  function createBookIcon() {
+    return createSvgIcon([
+      "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"
+    ], 13);
+  }
+
+  function createSpeakerIcon() {
+    return createSvgIcon([
+      "M11 5L6 9H2v6h4l5 4V5z",
+      "M15.54 8.46a5 5 0 0 1 0 7.07",
+      "M19.07 4.93a10 10 0 0 1 0 14.14"
+    ], 14);
+  }
+
+  function createCopyIcon() {
+    return createSvgIcon([
+      "M9 9h10v10H9z",
+      "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+    ], 13);
+  }
+
+  function createCloseIcon() {
+    return createSvgIcon([
+      "M18 6L6 18",
+      "M6 6l12 12"
+    ], 14);
+  }
+
+  function createSparklesIcon() {
+    return createSvgIcon([
+      "M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"
+    ], 13);
+  }
+
+  const SHADOW_STYLES = `
+    :host {
+      all: initial;
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 2147483647;
+      pointer-events: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      --pt-bg: #ffffff;
+      --pt-bg-subtle: #f4f6f9;
+      --pt-border: rgba(15, 23, 42, 0.14);
+      --pt-text: #0f172a;
+      --pt-muted: #526071;
+      --pt-accent: #2563eb;
+      --pt-accent-soft: rgba(37, 99, 235, 0.11);
+      --pt-shadow: 0 10px 30px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+      --pt-success: #16a34a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :host {
+        --pt-bg: #181c24;
+        --pt-bg-subtle: #232936;
+        --pt-border: rgba(255, 255, 255, 0.14);
+        --pt-text: #f1f5f9;
+        --pt-muted: #94a3b8;
+        --pt-accent: #60a5fa;
+        --pt-accent-soft: rgba(96, 165, 250, 0.16);
+        --pt-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+        --pt-success: #4ade80;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    .pt-dict-tooltip {
+      position: fixed;
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      cursor: pointer;
+      box-shadow: var(--pt-shadow);
+      user-select: none;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    .pt-dict-tooltip:hover {
+      background: var(--pt-bg-subtle);
+      transform: translateY(-1px);
+    }
+    .pt-dict-tooltip svg {
+      color: var(--pt-accent);
+      flex-shrink: 0;
+    }
+    .pt-dict-popover {
+      position: fixed;
+      pointer-events: auto;
+      width: min(380px, calc(100vw - 20px));
+      max-height: 420px;
+      display: flex;
+      flex-direction: column;
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      border: 1px solid var(--pt-border);
+      border-radius: 12px;
+      box-shadow: var(--pt-shadow);
+      overflow: hidden;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .pt-dict-pop-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+    }
+    .pt-dict-pop-title-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+    .pt-dict-pop-word {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--pt-text);
+      word-break: break-word;
+    }
+    .pt-dict-pop-reading {
+      font-size: 12.5px;
+      color: var(--pt-muted);
+    }
+    .pt-dict-pop-pos {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+    }
+    .pt-dict-pop-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pt-dict-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 6px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--pt-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pt-dict-icon-btn:hover {
+      background: var(--pt-bg);
+      border-color: var(--pt-border);
+      color: var(--pt-text);
+    }
+    .pt-dict-icon-btn.is-success {
+      color: var(--pt-success);
+    }
+    .pt-dict-pop-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pt-dict-badge-note {
+      display: inline-block;
+      align-self: flex-start;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+    }
+    .pt-dict-entry {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--pt-border);
+    }
+    .pt-dict-entry:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+    .pt-dict-entry-subhead {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .pt-dict-sense {
+      display: flex;
+      gap: 6px;
+      align-items: flex-start;
+    }
+    .pt-dict-sense-num {
+      font-weight: 700;
+      color: var(--pt-accent);
+      flex-shrink: 0;
+    }
+    .pt-dict-sense-content {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .pt-dict-example {
+      font-size: 12px;
+      font-style: italic;
+      color: var(--pt-muted);
+    }
+    .pt-dict-synonyms {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      margin-top: 2px;
+    }
+    .pt-dict-syn-label {
+      font-size: 11px;
+      color: var(--pt-muted);
+    }
+    .pt-dict-syn-chip {
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+      color: var(--pt-text);
+      border-radius: 999px;
+      padding: 1px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .pt-dict-syn-chip:hover {
+      border-color: var(--pt-accent);
+      color: var(--pt-accent);
+      background: var(--pt-accent-soft);
+    }
+    .pt-dict-ai-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+      color: var(--pt-text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      align-self: flex-start;
+    }
+    .pt-dict-ai-btn:hover:not(:disabled) {
+      border-color: var(--pt-accent);
+      color: var(--pt-accent);
+    }
+    .pt-dict-ai-btn:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+    .pt-dict-ai-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--pt-bg-subtle);
+      border: 1px solid var(--pt-border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+    }
+    .pt-dict-ai-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--pt-accent);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .pt-dict-status {
+      color: var(--pt-muted);
+      font-size: 12.5px;
+    }
+    .pt-dict-attribution {
+      font-size: 10.5px;
+      color: var(--pt-muted);
+      padding-top: 6px;
+      border-top: 1px solid var(--pt-border);
+    }
+  `;
+
+  function ensureHost() {
+    if (hostEl && shadowRoot) return shadowRoot;
+    hostEl = document.getElementById(HOST_ID);
+    if (!hostEl) {
+      hostEl = document.createElement("div");
+      hostEl.id = HOST_ID;
+      const mountTarget = document.documentElement || document.body;
+      if (!mountTarget) return null;
+      mountTarget.appendChild(hostEl);
+    }
+    shadowRoot = hostEl.shadowRoot || hostEl.attachShadow({ mode: "open" });
+    if (!shadowRoot.querySelector("style")) {
+      const styleEl = document.createElement("style");
+      styleEl.textContent = SHADOW_STYLES;
+      shadowRoot.appendChild(styleEl);
+    }
+    return shadowRoot;
+  }
+
+  function hideTooltip() {
+    if (tooltipEl) {
+      tooltipEl.remove();
+      tooltipEl = null;
+    }
+  }
+
+  function hidePopover() {
+    activeLookupSeq++;
+    if (popoverEl) {
+      popoverEl.remove();
+      popoverEl = null;
+    }
+  }
+
+  function teardownHost() {
+    hideTooltip();
+    hidePopover();
+    pendingSelection = null;
+    if (hostEl) {
+      hostEl.remove();
+      hostEl = null;
+      shadowRoot = null;
+    }
+  }
+
+  function isEditableTarget(target) {
+    if (!target || target.nodeType !== 1) return false;
+    const tag = target.tagName ? target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === "function" && target.closest('[contenteditable="true"]')) return true;
+    return false;
+  }
+
+  function isEventInsideHost(e) {
+    if (!hostEl) return false;
+    if (e.target === hostEl) return true;
+    if (typeof e.composedPath === "function") {
+      const path = e.composedPath();
+      if (Array.isArray(path) && path.includes(hostEl)) return true;
+    }
+    return false;
+  }
+
+  function extractContextSentence(selection, selectedText) {
+    try {
+      const rawBlock = selection.anchorNode?.textContent || "";
+      if (!rawBlock) return selectedText.slice(0, 300);
+      const normalized = rawBlock.replace(/\s+/g, " ").trim();
+      if (normalized.length <= 300) return normalized;
+
+      const idx = normalized.indexOf(selectedText);
+      if (idx === -1) return normalized.slice(0, 300);
+
+      // Find nearest sentence boundaries
+      const before = normalized.slice(0, idx);
+      const after = normalized.slice(idx + selectedText.length);
+      const startMatch = before.match(/[.!?。！？]\s*([^.!?。！？]*)$/);
+      const endMatch = after.match(/^([^.!?。！？]*[.!?。！？]?)/);
+      const sentence = `${startMatch ? startMatch[1] : before}${selectedText}${endMatch ? endMatch[1] : after}`.trim();
+      return sentence.slice(0, 300);
+    } catch {
+      return selectedText.slice(0, 300);
+    }
+  }
+
+  function readCurrentSelection() {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.rangeCount === 0) return null;
+    if (isEditableTarget(document.activeElement)) return null;
+    if (sel.anchorNode && hostEl && hostEl.contains(sel.anchorNode)) return null;
+
+    const text = sel.toString().trim();
+    if (!text || text.length > MAX_SELECTION_LEN) return null;
+
+    let rect = null;
+    try {
+      rect = sel.getRangeAt(0).getBoundingClientRect();
+    } catch {
+      return null;
+    }
+    if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+
+    return {
+      text,
+      contextSentence: extractContextSentence(sel, text),
+      htmlLang: document.documentElement?.lang || "",
+      rect: {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height
+      }
+    };
+  }
+
+  function showTooltip(selectionInfo) {
+    if (!currentSettings.enabled || !currentSettings.tooltipEnabled) {
+      hideTooltip();
+      return;
+    }
+    const root = ensureHost();
+    if (!root) return;
+
+    hideTooltip();
+    pendingSelection = selectionInfo;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pt-dict-tooltip";
+    btn.appendChild(createBookIcon());
+
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = getLabels().tooltip;
+    btn.appendChild(labelSpan);
+
+    // Prevent clearing selection on mousedown
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const info = pendingSelection;
+      hideTooltip();
+      if (info) {
+        openPopoverForSelection(info);
+      }
+    });
+
+    root.appendChild(btn);
+    tooltipEl = btn;
+
+    // Position cleanly ~8px above selection (or below if near top edge)
+    const rect = selectionInfo.rect;
+    const btnRect = btn.getBoundingClientRect();
+    const width = btnRect.width || 78;
+    const height = btnRect.height || 28;
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+
+    let top = rect.top - height - 8;
+    if (top < 8) {
+      top = Math.min(vh - height - 8, rect.bottom + 8);
+    }
+    let left = rect.left + (rect.width - width) / 2;
+    left = Math.max(8, Math.min(left, vw - width - 8));
+
+    btn.style.top = `${Math.round(top)}px`;
+    btn.style.left = `${Math.round(left)}px`;
+  }
+
+  function positionPopover(card, anchorRect) {
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const margin = 10;
+
+    const cardRect = card.getBoundingClientRect();
+    const cardW = cardRect.width || Math.min(380, vw - 20);
+    const cardH = cardRect.height || 260;
+
+    if (!anchorRect) {
+      card.style.left = `${Math.round(Math.max(margin, (vw - cardW) / 2))}px`;
+      card.style.top = `${Math.round(Math.max(margin, Math.min(vh * 0.2, vh - cardH - margin)))}px`;
+      return;
+    }
+
+    let left = anchorRect.left;
+    if (left + cardW > vw - margin) {
+      left = vw - cardW - margin;
+    }
+    left = Math.max(margin, left);
+
+    let top = anchorRect.bottom + 10;
+    if (top + cardH > vh - margin) {
+      const aboveTop = anchorRect.top - cardH - 10;
+      if (aboveTop >= margin) {
+        top = aboveTop;
+      } else {
+        top = Math.max(margin, vh - cardH - margin);
+      }
+    }
+
+    card.style.left = `${Math.round(left)}px`;
+    card.style.top = `${Math.round(top)}px`;
+  }
+
+  function speakWord(text, langCode) {
+    try {
+      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") return;
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = langCode === "ja" ? "ja-JP" : "en-US";
+      window.speechSynthesis.speak(utterance);
+    } catch {}
+  }
+
+  function copyWordSummary(text, buttonEl) {
+    const labels = getLabels();
+    const finishFeedback = () => {
+      if (!buttonEl) return;
+      buttonEl.classList.add("is-success");
+      const span = buttonEl.querySelector("span");
+      if (span) span.textContent = labels.copied;
+      setTimeout(() => {
+        if (!buttonEl.isConnected) return;
+        buttonEl.classList.remove("is-success");
+        if (span) span.textContent = "";
+      }, 1500);
+    };
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(finishFeedback).catch(() => {});
+    }
+  }
+
+  function openPopoverForSelection(selectionInfo) {
+    lastPopoverAnchorRect = selectionInfo.rect || lastPopoverAnchorRect;
+    performLookup(selectionInfo.text, {
+      context: selectionInfo.contextSentence || "",
+      htmlLang: selectionInfo.htmlLang || "",
+      anchorRect: selectionInfo.rect
+    });
+  }
+
+  function renderPopoverShell(wordTitle, anchorRect) {
+    const root = ensureHost();
+    if (!root) return null;
+
+    hideTooltip();
+    if (popoverEl) {
+      popoverEl.remove();
+      popoverEl = null;
+    }
+
+    const labels = getLabels();
+    const card = document.createElement("div");
+    card.className = "pt-dict-popover";
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", wordTitle);
+
+    const header = document.createElement("div");
+    header.className = "pt-dict-pop-header";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "pt-dict-pop-title-wrap";
+
+    const wordEl = document.createElement("span");
+    wordEl.className = "pt-dict-pop-word";
+    wordEl.textContent = wordTitle;
+    titleWrap.appendChild(wordEl);
+
+    const actions = document.createElement("div");
+    actions.className = "pt-dict-pop-actions";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "pt-dict-icon-btn";
+    closeBtn.setAttribute("aria-label", labels.close);
+    closeBtn.title = labels.close;
+    closeBtn.appendChild(createCloseIcon());
+    closeBtn.addEventListener("click", () => hidePopover());
+    actions.appendChild(closeBtn);
+
+    header.appendChild(titleWrap);
+    header.appendChild(actions);
+
+    const body = document.createElement("div");
+    body.className = "pt-dict-pop-body";
+
+    const loadingEl = document.createElement("div");
+    loadingEl.className = "pt-dict-status";
+    loadingEl.textContent = labels.loading;
+    body.appendChild(loadingEl);
+
+    card.appendChild(header);
+    card.appendChild(body);
+    root.appendChild(card);
+    popoverEl = card;
+
+    positionPopover(card, anchorRect);
+    return { card, header, titleWrap, actions, closeBtn, body };
+  }
+
+  async function performLookup(queryText, { context = "", htmlLang = "", anchorRect = null } = {}) {
+    const cleanQuery = (queryText || "").trim();
+    if (!cleanQuery) return;
+
+    const seq = ++activeLookupSeq;
+    const shell = renderPopoverShell(cleanQuery, anchorRect);
+    if (!shell) return;
+
+    const labels = getLabels();
+    let res = null;
+
+    try {
+      res = await new Promise((resolve, reject) => {
+        chrome.runtime.sendMessage(
+          {
+            type: "DICT_SEARCH",
+            query: cleanQuery,
+            options: { context, htmlLang }
+          },
+          (response) => {
+            if (chrome.runtime?.lastError) {
+              reject(new Error(chrome.runtime.lastError.message));
+              return;
+            }
+            resolve(response);
+          }
+        );
+      });
+    } catch (err) {
+      if (seq !== activeLookupSeq) return;
+      shell.body.replaceChildren();
+      const errDiv = document.createElement("div");
+      errDiv.className = "pt-dict-status";
+      errDiv.textContent = err?.message || labels.searchFailed;
+      shell.body.appendChild(errDiv);
+      positionPopover(shell.card, anchorRect);
+      return;
+    }
+
+    if (seq !== activeLookupSeq || !shell.card.isConnected) return;
+
+    shell.body.replaceChildren();
+
+    if (!res || !res.success) {
+      const errDiv = document.createElement("div");
+      errDiv.className = "pt-dict-status";
+      errDiv.textContent = res?.error || labels.searchFailed;
+      shell.body.appendChild(errDiv);
+      positionPopover(shell.card, anchorRect);
+      return;
+    }
+
+    if (res.isEnabled === false || res.supported === false || res.packInstalled === false) {
+      const msgDiv = document.createElement("div");
+      msgDiv.className = "pt-dict-status";
+      msgDiv.textContent = res.message || labels.noDefinitions;
+      shell.body.appendChild(msgDiv);
+      positionPopover(shell.card, anchorRect);
+      return;
+    }
+
+    const entries = Array.isArray(res.entries) ? res.entries : [];
+    if (entries.length === 0) {
+      const emptyDiv = document.createElement("div");
+      emptyDiv.className = "pt-dict-status";
+      emptyDiv.textContent = labels.noDefinitions;
+      shell.body.appendChild(emptyDiv);
+      positionPopover(shell.card, anchorRect);
+      return;
+    }
+
+    const primary = entries[0];
+    const detectedLang = res.detectedLang || primary.language || "en";
+
+    // Update header with primary word, reading, POS badges, TTS, and Copy
+    shell.titleWrap.replaceChildren();
+    const primaryWordEl = document.createElement("span");
+    primaryWordEl.className = "pt-dict-pop-word";
+    primaryWordEl.textContent = primary.word;
+    shell.titleWrap.appendChild(primaryWordEl);
+
+    if (primary.reading && primary.reading !== primary.word) {
+      const readingEl = document.createElement("span");
+      readingEl.className = "pt-dict-pop-reading";
+      readingEl.textContent = `[${primary.reading}]`;
+      shell.titleWrap.appendChild(readingEl);
+    }
+
+    if (Array.isArray(primary.pos)) {
+      for (const posTag of primary.pos.slice(0, 3)) {
+        const posEl = document.createElement("span");
+        posEl.className = "pt-dict-pop-pos";
+        posEl.textContent = posTag;
+        shell.titleWrap.appendChild(posEl);
+      }
+    }
+
+    // Add TTS & Copy buttons before Close button
+    shell.actions.replaceChildren();
+
+    const ttsBtn = document.createElement("button");
+    ttsBtn.type = "button";
+    ttsBtn.className = "pt-dict-icon-btn";
+    ttsBtn.title = labels.pronounce;
+    ttsBtn.setAttribute("aria-label", labels.pronounce);
+    ttsBtn.appendChild(createSpeakerIcon());
+    ttsBtn.addEventListener("click", () => {
+      const speakTarget = detectedLang === "ja" ? (primary.reading || primary.word) : primary.word;
+      speakWord(speakTarget, detectedLang);
+    });
+    shell.actions.appendChild(ttsBtn);
+
+    const firstSense = primary.senses?.[0];
+    const firstDef = firstSense
+      ? (firstSense.definition || (Array.isArray(firstSense.glosses) ? firstSense.glosses.join(", ") : ""))
+      : "";
+    const copyPayload = firstDef ? `${primary.word} — ${firstDef}` : primary.word;
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "pt-dict-icon-btn";
+    copyBtn.title = labels.copy;
+    copyBtn.setAttribute("aria-label", labels.copy);
+    copyBtn.appendChild(createCopyIcon());
+    const copyTextSpan = document.createElement("span");
+    copyBtn.appendChild(copyTextSpan);
+    copyBtn.addEventListener("click", () => copyWordSummary(copyPayload, copyBtn));
+    shell.actions.appendChild(copyBtn);
+
+    shell.actions.appendChild(shell.closeBtn);
+
+    // Base-form or prefix match badge
+    if (primary.matchedForm) {
+      const badge = document.createElement("div");
+      badge.className = "pt-dict-badge-note";
+      badge.textContent = labels.baseFormOf(cleanQuery);
+      shell.body.appendChild(badge);
+    } else if (primary.matchType === "prefix") {
+      const badge = document.createElement("div");
+      badge.className = "pt-dict-badge-note";
+      badge.textContent = labels.prefixMatchFor(cleanQuery);
+      shell.body.appendChild(badge);
+    }
+
+    const allDefsForAi = [];
+
+    // Render entries (up to 4 to keep inline card compact)
+    entries.slice(0, 4).forEach((entry, entryIdx) => {
+      const entryDiv = document.createElement("div");
+      entryDiv.className = "pt-dict-entry";
+
+      if (entryIdx > 0) {
+        const sub = document.createElement("div");
+        sub.className = "pt-dict-entry-subhead";
+        const wSpan = document.createElement("strong");
+        wSpan.textContent = entry.word;
+        sub.appendChild(wSpan);
+        if (entry.reading && entry.reading !== entry.word) {
+          const rSpan = document.createElement("span");
+          rSpan.className = "pt-dict-pop-reading";
+          rSpan.textContent = `[${entry.reading}]`;
+          sub.appendChild(rSpan);
+        }
+        if (Array.isArray(entry.pos)) {
+          for (const p of entry.pos.slice(0, 2)) {
+            const pSpan = document.createElement("span");
+            pSpan.className = "pt-dict-pop-pos";
+            pSpan.textContent = p;
+            sub.appendChild(pSpan);
+          }
+        }
+        entryDiv.appendChild(sub);
+      }
+
+      (entry.senses || []).slice(0, 4).forEach((sense, sIdx) => {
+        const senseRow = document.createElement("div");
+        senseRow.className = "pt-dict-sense";
+
+        const numEl = document.createElement("span");
+        numEl.className = "pt-dict-sense-num";
+        numEl.textContent = `${sIdx + 1}.`;
+        senseRow.appendChild(numEl);
+
+        const contentCol = document.createElement("div");
+        contentCol.className = "pt-dict-sense-content";
+
+        const defText = sense.definition || (Array.isArray(sense.glosses) ? sense.glosses.join(", ") : "");
+        if (defText) {
+          allDefsForAi.push(defText);
+          const defDiv = document.createElement("div");
+          defDiv.textContent = defText;
+          contentCol.appendChild(defDiv);
+        }
+
+        if (Array.isArray(sense.examples) && sense.examples.length > 0) {
+          const exDiv = document.createElement("div");
+          exDiv.className = "pt-dict-example";
+          exDiv.textContent = `"${sense.examples[0]}"`;
+          contentCol.appendChild(exDiv);
+        }
+
+        if (Array.isArray(sense.synonyms) && sense.synonyms.length > 0) {
+          const synWrap = document.createElement("div");
+          synWrap.className = "pt-dict-synonyms";
+
+          const synLabel = document.createElement("span");
+          synLabel.className = "pt-dict-syn-label";
+          synLabel.textContent = `${labels.synonyms}:`;
+          synWrap.appendChild(synLabel);
+
+          for (const syn of sense.synonyms.slice(0, 5)) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "pt-dict-syn-chip";
+            chip.textContent = syn;
+            chip.addEventListener("click", () => {
+              performLookup(syn, {
+                context,
+                htmlLang,
+                anchorRect: anchorRect || lastPopoverAnchorRect
+              });
+            });
+            synWrap.appendChild(chip);
+          }
+          contentCol.appendChild(synWrap);
+        }
+
+        senseRow.appendChild(contentCol);
+        entryDiv.appendChild(senseRow);
+      });
+
+      shell.body.appendChild(entryDiv);
+    });
+
+    // Optional AI Context Explanation button
+    if (currentSettings.aiEnabled) {
+      const aiBtn = document.createElement("button");
+      aiBtn.type = "button";
+      aiBtn.className = "pt-dict-ai-btn";
+      aiBtn.appendChild(createSparklesIcon());
+      const aiBtnText = document.createElement("span");
+      aiBtnText.textContent = labels.aiExplain;
+      aiBtn.appendChild(aiBtnText);
+
+      const aiResultBox = document.createElement("div");
+      aiResultBox.className = "pt-dict-ai-box";
+      aiResultBox.style.display = "none";
+
+      aiBtn.addEventListener("click", async () => {
+        aiBtn.disabled = true;
+        aiBtnText.textContent = labels.aiExplaining;
+        try {
+          const aiResp = await new Promise((resolve, reject) => {
+            chrome.runtime.sendMessage(
+              {
+                type: "DICT_AI_EXPLAIN",
+                params: {
+                  word: primary.word,
+                  language: detectedLang,
+                  contextSentence: context,
+                  definitions: allDefsForAi
+                }
+              },
+              (resp) => {
+                if (chrome.runtime?.lastError) {
+                  reject(new Error(chrome.runtime.lastError.message));
+                  return;
+                }
+                resolve(resp);
+              }
+            );
+          });
+
+          if (!shell.card.isConnected) return;
+
+          if (aiResp?.success && aiResp.result?.text) {
+            aiResultBox.replaceChildren();
+
+            const titleDiv = document.createElement("div");
+            titleDiv.className = "pt-dict-ai-title";
+            titleDiv.appendChild(createSparklesIcon());
+            const titleSpan = document.createElement("span");
+            titleSpan.textContent = `${labels.aiTitle} (${aiResp.result.provider})`;
+            titleDiv.appendChild(titleSpan);
+            aiResultBox.appendChild(titleDiv);
+
+            const contentDiv = document.createElement("div");
+            contentDiv.textContent = aiResp.result.text;
+            aiResultBox.appendChild(contentDiv);
+
+            aiResultBox.style.display = "flex";
+            aiBtn.style.display = "none";
+            positionPopover(shell.card, anchorRect);
+          } else {
+            aiBtn.disabled = false;
+            aiBtnText.textContent = aiResp?.error || labels.aiFailed;
+          }
+        } catch (err) {
+          aiBtn.disabled = false;
+          aiBtnText.textContent = err?.message || labels.aiFailed;
+        }
+      });
+
+      shell.body.appendChild(aiBtn);
+      shell.body.appendChild(aiResultBox);
+    }
+
+    if (res.packInfo?.name) {
+      const attr = document.createElement("div");
+      attr.className = "pt-dict-attribution";
+      attr.textContent = `${res.packInfo.name}${res.packInfo.license ? ` · ${res.packInfo.license}` : ""}`;
+      shell.body.appendChild(attr);
+    }
+
+    positionPopover(shell.card, anchorRect);
+  }
+
+  function tryTriggerFromSelection(explicitText = "") {
+    const now = Date.now();
+    if (!explicitText && now - lastTriggerAt < DEDUP_WINDOW_MS) {
+      return true;
+    }
+    lastTriggerAt = now;
+
+    const selInfo = readCurrentSelection();
+    if (explicitText) {
+      const clean = explicitText.trim();
+      if (!clean) return false;
+      const useSelRect = selInfo && selInfo.text === clean ? selInfo.rect : null;
+      openPopoverForSelection({
+        text: clean,
+        contextSentence: selInfo?.contextSentence || clean,
+        htmlLang: document.documentElement?.lang || "",
+        rect: useSelRect
+      });
+      return true;
+    }
+
+    if (!selInfo) return false;
+    openPopoverForSelection(selInfo);
+    return true;
+  }
+
+  function handleSelectionCheck(e) {
+    if (!currentSettings.enabled || !currentSettings.tooltipEnabled) {
+      return;
+    }
+    if (isEventInsideHost(e)) return;
+    if (isEditableTarget(e?.target)) {
+      hideTooltip();
+      return;
+    }
+
+    // Defer slightly so browser selection state settles after mouseup/keyup
+    setTimeout(() => {
+      if (!currentSettings.enabled || !currentSettings.tooltipEnabled) {
+        hideTooltip();
+        return;
+      }
+      const selInfo = readCurrentSelection();
+      if (!selInfo) {
+        hideTooltip();
+        return;
+      }
+      showTooltip(selInfo);
+    }, 10);
+  }
+
+  document.addEventListener("mouseup", handleSelectionCheck, true);
+
+  document.addEventListener("keyup", (e) => {
+    if (!currentSettings.enabled || !currentSettings.tooltipEnabled) return;
+    if (e.shiftKey || e.key === "Shift" || (e.key && e.key.startsWith("Arrow"))) {
+      handleSelectionCheck(e);
+    }
+  }, true);
+
+  document.addEventListener("mousedown", (e) => {
+    if (isEventInsideHost(e)) return;
+    if (tooltipEl) hideTooltip();
+    if (popoverEl) hidePopover();
+  }, true);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (tooltipEl || popoverEl) {
+        hideTooltip();
+        hidePopover();
+      }
+      return;
+    }
+
+    if (!currentSettings.enabled || !currentSettings.selectionShortcutEnabled) {
+      return;
+    }
+
+    const isShortcut = e.altKey && e.shiftKey && (e.code === "KeyD" || (e.key && e.key.toLowerCase() === "d"));
+    if (!isShortcut) return;
+
+    const selInfo = readCurrentSelection();
+    if (!selInfo) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    tryTriggerFromSelection();
+  }, true);
+
+  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || message.type !== "DICT_TRIGGER_SELECTION_LOOKUP") return;
+      if (!currentSettings.enabled) {
+        sendResponse({ success: false, reason: "disabled" });
+        return;
+      }
+      const triggered = tryTriggerFromSelection(message.text || "");
+      sendResponse({ success: triggered });
+    });
+  }
+
+  function applySettingsUpdate(newRawSettings, newLang) {
+    if (newLang === "en" || newLang === "ja") {
+      currentUiLang = newLang;
+    }
+    if (newRawSettings !== undefined) {
+      currentSettings = mergeSettings(newRawSettings);
+    }
+    if (!isAnyFeatureActive() && !popoverEl) {
+      teardownHost();
+    } else if (!currentSettings.enabled) {
+      teardownHost();
+    } else if (!currentSettings.tooltipEnabled) {
+      hideTooltip();
+    }
+  }
+
+  // Initial settings hydration
+  if (typeof chrome !== "undefined" && chrome.storage?.local?.get) {
+    chrome.storage.local.get([SETTINGS_KEY, LANG_KEY], (res) => {
+      if (chrome.runtime?.lastError) return;
+      applySettingsUpdate(res?.[SETTINGS_KEY], res?.[LANG_KEY]);
+    });
+  }
+
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local") return;
+      const hasSettings = Boolean(changes[SETTINGS_KEY]);
+      const hasLang = Boolean(changes[LANG_KEY]);
+      if (!hasSettings && !hasLang) return;
+      applySettingsUpdate(
+        hasSettings ? changes[SETTINGS_KEY].newValue : undefined,
+        hasLang ? changes[LANG_KEY].newValue : undefined
+      );
+    });
+  }
+})();

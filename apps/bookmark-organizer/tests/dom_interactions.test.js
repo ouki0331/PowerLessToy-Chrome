@@ -498,6 +498,11 @@ describe("Bookmark Organizer - DOM Interactions & Sanitization", () => {
         url: "https://api.example.com",
         badge: "DEV"
       });
+      await addLink(data, g1.id, {
+        name: "Status Page",
+        url: "https://status.example.com",
+        badge: "PROD"
+      });
       state.data = data;
 
       await renderGroups();
@@ -625,6 +630,75 @@ describe("Bookmark Organizer - DOM Interactions & Sanitization", () => {
       assert.equal(updated.name, "Updated & Moved");
       assert.equal(updated.groupId, g2.id);
       assert.equal(updated.revision, 3, "editLink (rev 2) + moveLink (rev 3)");
+    });
+
+    it("auto-deletes empty source group when its ONLY bookmark is dragged to another group, while preserving unrelated empty groups", async () => {
+      const data = await loadWorkbenchData();
+      const catId = data.categories[0].id;
+      const gA = await addGroup(data, catId, "Source Group A");
+      const gB = await addGroup(data, catId, "Target Group B");
+      const gManualEmpty = await addGroup(data, catId, "Manual Empty Group C");
+      const link = await addLink(data, gA.id, {
+        name: "Only Link",
+        url: "https://only.example.com"
+      });
+      state.data = data;
+      state.isManageMode = true;
+
+      await renderGroups();
+      const cards = elements.groupGrid.querySelectorAll(".group-card");
+      assert.equal(cards.length, 3);
+
+      const cardA = cards.find((c) => c.dataset.groupId === gA.id);
+      const cardB = cards.find((c) => c.dataset.groupId === gB.id);
+      const linkItem = cardA.querySelector(".link-item");
+
+      const dt = createDataTransferMock();
+      await linkItem.dispatchEvent({ type: "dragstart", shiftKey: false, dataTransfer: dt });
+      await cardB.dispatchEvent({ type: "drop", dataTransfer: dt });
+
+      assert.equal(state.data.groups.some((g) => g.id === gA.id), false, "Empty source Group A must be auto-deleted");
+      assert.equal(state.data.groups.some((g) => g.id === gB.id), true, "Target Group B must remain");
+      assert.equal(state.data.groups.some((g) => g.id === gManualEmpty.id), true, "Unrelated manually created empty Group C must be preserved");
+      assert.equal(state.data.links.find((l) => l.id === link.id).groupId, gB.id);
+
+      const reloaded = await loadWorkbenchData();
+      assert.equal(reloaded.groups.some((g) => g.id === gA.id), false, "Group A deletion must be persisted");
+      assert.equal(reloaded.groups.some((g) => g.id === gManualEmpty.id), true, "Manual empty Group C must stay persisted");
+    });
+
+    it("preserves source group when its only visible bookmark is dragged away if a hidden/private bookmark remains", async () => {
+      const data = await loadWorkbenchData();
+      const catId = data.categories[0].id;
+      const gA = await addGroup(data, catId, "Mixed Visibility Group A");
+      const gB = await addGroup(data, catId, "Target Group B");
+      const visibleLink = await addLink(data, gA.id, {
+        name: "Public Link",
+        url: "https://public.example.com",
+        hidden: false
+      });
+      const hiddenLink = await addLink(data, gA.id, {
+        name: "Secret Link",
+        url: "https://secret.example.com",
+        hidden: true
+      });
+      state.data = data;
+      state.isManageMode = true;
+      state.showHiddenBookmarks = false;
+
+      await renderGroups();
+      const cards = elements.groupGrid.querySelectorAll(".group-card");
+      const cardA = cards.find((c) => c.dataset.groupId === gA.id);
+      const cardB = cards.find((c) => c.dataset.groupId === gB.id);
+      const linkItem = cardA.querySelector(".link-item");
+
+      const dt = createDataTransferMock();
+      await linkItem.dispatchEvent({ type: "dragstart", shiftKey: false, dataTransfer: dt });
+      await cardB.dispatchEvent({ type: "drop", dataTransfer: dt });
+
+      assert.equal(state.data.groups.some((g) => g.id === gA.id), true, "Source Group A must NOT be deleted when a hidden bookmark remains");
+      assert.equal(state.data.links.find((l) => l.id === visibleLink.id).groupId, gB.id);
+      assert.equal(state.data.links.find((l) => l.id === hiddenLink.id).groupId, gA.id);
     });
   });
 });

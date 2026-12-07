@@ -15,6 +15,8 @@ import {
   addGroup,
   addLink,
   findGroupByNameInCategory,
+  findDuplicateLink,
+  subscribeStorageChanges,
   getLinkMetricsMap,
   getGroupMetricsMap
 } from "../newtab/storage.js";
@@ -32,9 +34,84 @@ import {
   clearAiCache,
   clearHistory
 } from "../dict/dict-service.js";
-import { DICT_MESSAGE_TYPES } from "../dict/dict-constants.js";
+import { DICT_MESSAGE_TYPES, DICT_SETTINGS_STORAGE_KEY } from "../dict/dict-constants.js";
 
 const CONTEXT_MENU_ID = "dict-lookup-selection";
+
+export const DEFAULT_ACTION_ICONS = {
+  16: "assets/icons/icon-16.png",
+  48: "assets/icons/icon-48.png",
+  128: "assets/icons/icon-128.png"
+};
+
+export const BOOKMARKED_ACTION_ICONS = {
+  16: "assets/icons/icon-bookmarked-16.png",
+  48: "assets/icons/icon-bookmarked-48.png",
+  128: "assets/icons/icon-bookmarked-128.png"
+};
+
+export const DEFAULT_ACTION_TITLE = "PowerLessToy Bookmark Organizer";
+
+/**
+ * Update the toolbar action icon and title for a given tab based on whether its URL is bookmarked.
+ */
+export async function updateTabBookmarkIcon(tabId, knownTab = null) {
+  if (typeof chrome === "undefined" || !chrome.action?.setIcon || typeof tabId !== "number" || tabId < 0) {
+    return { bookmarked: false };
+  }
+
+  let tab = knownTab;
+  if (!tab && typeof chrome.tabs?.get === "function") {
+    tab = await chrome.tabs.get(tabId).catch(() => null);
+  }
+
+  if (!tab?.url || isRestrictedUrl(tab.url) || isBookmarkOrganizerUrl(tab.url)) {
+    await chrome.action.setIcon({ tabId, path: DEFAULT_ACTION_ICONS }).catch(() => {});
+    if (chrome.action?.setTitle) {
+      await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE }).catch(() => {});
+    }
+    return { bookmarked: false };
+  }
+
+  const data = await loadWorkbenchData();
+  const match = findDuplicateLink(data, tab.url);
+
+  if (match) {
+    await chrome.action.setIcon({ tabId, path: BOOKMARKED_ACTION_ICONS }).catch(() => {});
+    const location = [match.categoryName, match.groupName].filter(Boolean).join(" › ");
+    if (chrome.action?.setTitle) {
+      await chrome.action
+        .setTitle({
+          tabId,
+          title: location ? `Bookmarked in ${location}` : "Bookmarked in PowerLessToy"
+        })
+        .catch(() => {});
+    }
+    return { bookmarked: true, match };
+  }
+
+  await chrome.action.setIcon({ tabId, path: DEFAULT_ACTION_ICONS }).catch(() => {});
+  if (chrome.action?.setTitle) {
+    await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE }).catch(() => {});
+  }
+  return { bookmarked: false };
+}
+
+/**
+ * Refresh the toolbar action icon for the currently active tab in a window.
+ */
+export async function refreshActiveTabBookmarkIcon(windowId = null) {
+  if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") {
+    return { bookmarked: false };
+  }
+  const queryOpts = windowId != null ? { active: true, windowId } : { active: true, currentWindow: true };
+  const tabs = await chrome.tabs.query(queryOpts).catch(() => []);
+  const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+  if (!activeTab || typeof activeTab.id !== "number" || activeTab.id < 0) {
+    return { bookmarked: false };
+  }
+  return await updateTabBookmarkIcon(activeTab.id, activeTab);
+}
 
 /**
  * Synchronize context menu with dictionary settings
@@ -62,14 +139,53 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onInstalled) {
       console.log("PowerLessToy Bookmark Organizer installed successfully.");
     }
     await updateContextMenuState();
+    await refreshActiveTabBookmarkIcon().catch(() => {});
   });
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onStartup) {
   chrome.runtime.onStartup.addListener(async () => {
     await updateContextMenuState();
+    await refreshActiveTabBookmarkIcon().catch(() => {});
   });
 }
+
+if (typeof chrome !== "undefined" && chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener((activeInfo) => {
+    if (activeInfo && typeof activeInfo.tabId === "number") {
+      updateTabBookmarkIcon(activeInfo.tabId).catch(() => {});
+    }
+  });
+}
+
+if (typeof chrome !== "undefined" && chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo?.url || changeInfo?.status === "complete") {
+      updateTabBookmarkIcon(tabId, tab).catch(() => {});
+    }
+  });
+}
+
+if (typeof chrome !== "undefined" && chrome.windows?.onFocusChanged) {
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    const noneId = chrome.windows?.WINDOW_ID_NONE ?? -1;
+    if (windowId !== noneId) {
+      refreshActiveTabBookmarkIcon(windowId).catch(() => {});
+    }
+  });
+}
+
+if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes?.[DICT_SETTINGS_STORAGE_KEY]) {
+      updateContextMenuState().catch(() => {});
+    }
+  });
+}
+
+subscribeStorageChanges(() => {
+  refreshActiveTabBookmarkIcon().catch(() => {});
+});
 
 /**
  * Check if a URL belongs to the Bookmark Organizer extension itself.
@@ -363,12 +479,89 @@ export async function handleTriggerOverlay(targetTab = null, { initialQuery = ""
   await executeInjectionWithRetry(tab.id, messagePayload, 1, tab);
 }
 
+/**
+ * Trigger the lightweight inline dictionary selection popover on a tab, injecting dict-selection.js if needed.
+ */
+export async function triggerSelectionLookupOnTab(tab, text = "") {
+  if (!tab || typeof tab.id !== "number" || tab.id < 0) return false;
+  if (!tab.url || isRestrictedUrl(tab.url)) return false;
+
+  const payload = { type: "DICT_TRIGGER_SELECTION_LOOKUP" };
+  if (text) payload.text = text;
+
+  try {
+    const res = await chrome.tabs.sendMessage(tab.id, payload);
+    if (res?.success) return true;
+  } catch {
+    // Content script not yet loaded on this tab; try injecting once
+  }
+
+  if (!chrome.scripting?.executeScript) return false;
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ["src/content/dict-selection.js"]
+    });
+    const retryRes = await chrome.tabs.sendMessage(tab.id, payload);
+    return Boolean(retryRes?.success);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Handle the Alt+Shift+D lookup-selection command with settings gating.
+ */
+export async function handleLookupSelectionCommand() {
+  const settings = await getDictSettings();
+  if (!settings.enabled || !settings.selectionShortcutEnabled) {
+    return { triggered: false, reason: "disabled" };
+  }
+
+  if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") {
+    return { triggered: false, reason: "no-tabs-api" };
+  }
+
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  const tab = Array.isArray(tabs) ? tabs[0] : null;
+  if (!tab || typeof tab.id !== "number" || isRestrictedUrl(tab.url)) {
+    return { triggered: false, reason: "restricted" };
+  }
+
+  const ok = await triggerSelectionLookupOnTab(tab);
+  return { triggered: ok };
+}
+
+/**
+ * Handle context menu dictionary lookup: prefer inline popover, fall back to full overlay.
+ */
+export async function handleContextMenuLookup(info, tab) {
+  if (info?.menuItemId !== CONTEXT_MENU_ID || !info?.selectionText) return;
+  const text = info.selectionText.trim();
+  if (!text) return;
+
+  if (tab && typeof tab.id === "number" && !isRestrictedUrl(tab.url)) {
+    const ok = await triggerSelectionLookupOnTab(tab, text);
+    if (ok) return;
+  }
+
+  await handleTriggerOverlay(tab, {
+    initialQuery: `dict ${text}`,
+    triggerSource: "contextMenu"
+  });
+}
+
 // Shortcut listener (Commands API)
 if (typeof chrome !== "undefined" && chrome.commands?.onCommand) {
   chrome.commands.onCommand.addListener((command) => {
     if (command === "open-bookmark-search") {
       handleTriggerOverlay(null, { triggerSource: "shortcut" }).catch((err) => {
         console.warn("[Bookmark Organizer] Error in shortcut handler:", err);
+      });
+    } else if (command === "lookup-selection") {
+      handleLookupSelectionCommand().catch((err) => {
+        console.warn("[Bookmark Organizer] Error in lookup-selection handler:", err);
       });
     }
   });
@@ -386,14 +579,9 @@ if (typeof chrome !== "undefined" && chrome.action?.onClicked) {
 // Context Menu listener
 if (typeof chrome !== "undefined" && chrome.contextMenus?.onClicked) {
   chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === CONTEXT_MENU_ID && info.selectionText) {
-      const text = info.selectionText.trim();
-      if (text) {
-        handleTriggerOverlay(tab, { initialQuery: `dict ${text}`, triggerSource: "contextMenu" }).catch((err) => {
-          console.warn("[Bookmark Organizer] Error in context menu handler:", err);
-        });
-      }
-    }
+    handleContextMenuLookup(info, tab).catch((err) => {
+      console.warn("[Bookmark Organizer] Error in context menu handler:", err);
+    });
   });
 }
 
@@ -470,6 +658,11 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
             url: message.url,
             badge: message.badge || ""
           });
+          if (sender?.tab?.id != null) {
+            await updateTabBookmarkIcon(sender.tab.id, sender.tab).catch(() => {});
+          } else {
+            await refreshActiveTabBookmarkIcon().catch(() => {});
+          }
           sendResponse({
             success: true,
             link: newLink,

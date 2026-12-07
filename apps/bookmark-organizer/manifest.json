@@ -24,10 +24,30 @@
         "mac": "Command+Shift+K"
       },
       "description": "Open centralized bookmark search"
+    },
+    "lookup-selection": {
+      "suggested_key": {
+        "default": "Alt+Shift+D",
+        "mac": "Alt+Shift+D"
+      },
+      "description": "Quick dictionary lookup for selected text"
     }
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "src/content/dict-selection.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "permissions": [
     "storage",
+    "tabs",
     "activeTab",
     "scripting",
     "contextMenus"

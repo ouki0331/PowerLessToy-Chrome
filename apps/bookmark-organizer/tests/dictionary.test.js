@@ -36,7 +36,9 @@ import "fake-indexeddb/auto";
 import {
   DICT_DB_NAME,
   DICT_DB_VERSION,
-  DICT_STORES
+  DICT_STORES,
+  DEFAULT_DICT_SETTINGS,
+  DICT_SETTINGS_STORAGE_KEY
 } from "../src/dict/dict-constants.js";
 
 import {
@@ -52,6 +54,7 @@ import {
   uninstallPack,
   getInstalledPacks,
   lookupWord,
+  generateLemmaCandidates,
   getAiCache,
   setAiCache,
   clearAiCache,
@@ -516,6 +519,218 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
 
       assert.ok(!fs.existsSync(partFile), ".part file must be cleaned up on failure");
       assert.ok(!fs.existsSync(destFile), "Target file must not be created on failure");
+    });
+  });
+
+  describe("8. Dictionary v2: Lemmatization, Prefix Lookup, Settings, Manifest & Background Sync", () => {
+    it("generateLemmaCandidates produces expected English and Japanese base forms", () => {
+      assert.ok(generateLemmaCandidates("running", "en").includes("run"));
+      assert.ok(generateLemmaCandidates("studied", "en").includes("study"));
+      assert.ok(generateLemmaCandidates("boxes", "en").includes("box"));
+      assert.ok(generateLemmaCandidates("better", "en").includes("good"));
+      assert.ok(generateLemmaCandidates("organized", "en").includes("organize"));
+
+      assert.ok(generateLemmaCandidates("食べました", "ja").includes("食べる"));
+      assert.ok(generateLemmaCandidates("美しかった", "ja").includes("美しい"));
+      assert.ok(generateLemmaCandidates("飲みます", "ja").includes("飲む"));
+      assert.ok(generateLemmaCandidates("勉強しました", "ja").includes("勉強"));
+    });
+
+    it("lookupWord falls back to lemmatized English and Japanese forms and prefix matches", async () => {
+      const enInflectionPack = {
+        ...SAMPLE_EN_PACK,
+        entries: [
+          ...SAMPLE_EN_PACK.entries,
+          { id: "en_run", word: "run", pos: ["verb"], senses: [{ definition: "move fast on foot" }], common: true },
+          { id: "en_study", word: "study", pos: ["verb"], senses: [{ definition: "devote time to learning" }], common: true },
+          { id: "en_box", word: "box", pos: ["noun"], senses: [{ definition: "a container with flat sides" }], common: true },
+          { id: "en_good", word: "good", pos: ["adjective"], senses: [{ definition: "of high quality" }], common: true },
+          { id: "en_develop", word: "develop", pos: ["verb"], senses: [{ definition: "grow or cause to grow" }], common: true }
+        ]
+      };
+
+      await installPack(enInflectionPack);
+      await installPack(SAMPLE_JA_PACK);
+
+      // English inflections
+      const runningHits = await lookupWord("running", { lang: "en" });
+      assert.equal(runningHits[0].word, "run");
+      assert.equal(runningHits[0].matchedForm, "run");
+
+      const studiedHits = await lookupWord("studied", { lang: "en" });
+      assert.equal(studiedHits[0].word, "study");
+      assert.equal(studiedHits[0].matchedForm, "study");
+
+      const boxesHits = await lookupWord("boxes", { lang: "en" });
+      assert.equal(boxesHits[0].word, "box");
+      assert.equal(boxesHits[0].matchedForm, "box");
+
+      const betterHits = await lookupWord("better", { lang: "en" });
+      assert.equal(betterHits[0].word, "good");
+      assert.equal(betterHits[0].matchedForm, "good");
+
+      // Japanese inflections
+      const tabemashitaHits = await lookupWord("食べました", { lang: "ja" });
+      assert.equal(tabemashitaHits[0].word, "食べる");
+      assert.equal(tabemashitaHits[0].matchedForm, "食べる");
+
+      const utsukushikattaHits = await lookupWord("美しかった", { lang: "ja" });
+      assert.equal(utsukushikattaHits[0].word, "美しい");
+      assert.equal(utsukushikattaHits[0].matchedForm, "美しい");
+
+      // Prefix suggestions
+      const prefixHits = await lookupWord("dev", { lang: "en" });
+      assert.ok(prefixHits.some((h) => h.word === "develop"));
+      assert.equal(prefixHits.find((h) => h.word === "develop").matchType, "prefix");
+    });
+
+    it("DEFAULT_DICT_SETTINGS includes tooltipEnabled and selectionShortcutEnabled and persists toggles", async () => {
+      assert.equal(DEFAULT_DICT_SETTINGS.tooltipEnabled, true);
+      assert.equal(DEFAULT_DICT_SETTINGS.selectionShortcutEnabled, true);
+
+      const initial = await getDictSettings();
+      assert.equal(initial.tooltipEnabled, true);
+      assert.equal(initial.selectionShortcutEnabled, true);
+
+      await saveDictSettings({
+        enabled: true,
+        tooltipEnabled: false,
+        selectionShortcutEnabled: false
+      });
+
+      const updated = await getDictSettings();
+      assert.equal(updated.enabled, true);
+      assert.equal(updated.tooltipEnabled, false);
+      assert.equal(updated.selectionShortcutEnabled, false);
+
+      // Restore defaults for subsequent tests
+      await saveDictSettings({ ...DEFAULT_DICT_SETTINGS });
+    });
+
+    it("manifest.base.json and manifest.json declare lookup-selection command and dict-selection content script without <all_urls>", () => {
+      const appDir = path.resolve(__dirname, "..");
+      const baseManifest = JSON.parse(fs.readFileSync(path.join(appDir, "manifest.base.json"), "utf8"));
+      const rootManifest = JSON.parse(fs.readFileSync(path.join(appDir, "manifest.json"), "utf8"));
+
+      for (const manifest of [baseManifest, rootManifest]) {
+        assert.ok(manifest.commands["lookup-selection"], "lookup-selection command must exist");
+        assert.equal(manifest.commands["lookup-selection"].suggested_key.default, "Alt+Shift+D");
+        assert.equal(manifest.commands["lookup-selection"].suggested_key.mac, "Alt+Shift+D");
+
+        assert.ok(Array.isArray(manifest.content_scripts), "content_scripts must be defined");
+        const dictScript = manifest.content_scripts.find(
+          (cs) => Array.isArray(cs.js) && cs.js.includes("src/content/dict-selection.js")
+        );
+        assert.ok(dictScript, "content_scripts must include src/content/dict-selection.js");
+        assert.deepEqual(dictScript.matches, ["http://*/*", "https://*/*"]);
+        assert.ok(!manifest.permissions.includes("<all_urls>"), "must not add <all_urls> to permissions");
+      }
+
+      assert.ok(fs.existsSync(path.join(appDir, "src/content/dict-selection.js")));
+    });
+
+    it("background storage.onChanged syncs context menu and lookup-selection respects selectionShortcutEnabled", async () => {
+      const prevChrome = globalThis.chrome;
+      const storageState = {
+        [DICT_SETTINGS_STORAGE_KEY]: {
+          ...DEFAULT_DICT_SETTINGS,
+          enabled: true,
+          contextMenuEnabled: true,
+          selectionShortcutEnabled: false
+        }
+      };
+
+      const storageListeners = [];
+      const commandListeners = [];
+      const createdMenus = [];
+      let removeAllCalls = 0;
+      const sentTabMessages = [];
+
+      globalThis.chrome = {
+        runtime: {
+          onInstalled: { addListener: () => {} },
+          onStartup: { addListener: () => {} },
+          onMessage: { addListener: () => {} },
+          getURL: (p) => `chrome-extension://test-ext/${p}`,
+          id: "test-ext"
+        },
+        storage: {
+          local: {
+            get: async (key) => (typeof key === "string" ? { [key]: storageState[key] } : { ...storageState }),
+            set: async (obj) => { Object.assign(storageState, obj); }
+          },
+          onChanged: {
+            addListener: (fn) => storageListeners.push(fn)
+          }
+        },
+        contextMenus: {
+          removeAll: async () => {
+            removeAllCalls++;
+            createdMenus.length = 0;
+          },
+          create: (item) => {
+            createdMenus.push(item);
+          },
+          onClicked: { addListener: () => {} }
+        },
+        commands: {
+          onCommand: {
+            addListener: (fn) => commandListeners.push(fn)
+          },
+          getAll: async () => []
+        },
+        tabs: {
+          query: async () => [{ id: 42, url: "https://example.com/article" }],
+          sendMessage: async (tabId, msg) => {
+            sentTabMessages.push({ tabId, msg });
+            return { success: true };
+          },
+          onActivated: { addListener: () => {} },
+          onUpdated: { addListener: () => {} }
+        },
+        windows: {
+          onFocusChanged: { addListener: () => {} }
+        },
+        action: {
+          onClicked: { addListener: () => {} },
+          setIcon: async () => {},
+          setTitle: async () => {}
+        },
+        scripting: {
+          executeScript: async () => {}
+        }
+      };
+
+      try {
+        const bgMod = await import(`../src/background/index.js?dict_v2_test=${Date.now()}`);
+
+        // 1. storage.onChanged triggers updateContextMenuState
+        assert.ok(storageListeners.length > 0, "storage.onChanged listener must be registered");
+        for (const fn of storageListeners) {
+          fn({ [DICT_SETTINGS_STORAGE_KEY]: { newValue: storageState[DICT_SETTINGS_STORAGE_KEY] } }, "local");
+        }
+        await new Promise((r) => setTimeout(r, 20));
+        assert.ok(removeAllCalls >= 1, "updateContextMenuState must remove existing menus");
+        assert.equal(createdMenus.length, 1, "context menu must be created when enabled & contextMenuEnabled");
+
+        // 2. lookup-selection gated when selectionShortcutEnabled is false
+        const gatedRes = await bgMod.handleLookupSelectionCommand();
+        assert.equal(gatedRes.triggered, false);
+        assert.equal(gatedRes.reason, "disabled");
+        assert.equal(sentTabMessages.length, 0);
+
+        // 3. lookup-selection triggers DICT_TRIGGER_SELECTION_LOOKUP when enabled
+        storageState[DICT_SETTINGS_STORAGE_KEY].selectionShortcutEnabled = true;
+        const allowedRes = await bgMod.handleLookupSelectionCommand();
+        assert.equal(allowedRes.triggered, true);
+        assert.equal(sentTabMessages.length, 1);
+        assert.deepEqual(sentTabMessages[0], {
+          tabId: 42,
+          msg: { type: "DICT_TRIGGER_SELECTION_LOOKUP" }
+        });
+      } finally {
+        globalThis.chrome = prevChrome;
+      }
     });
   });
 });

@@ -173,16 +173,20 @@ describe("Bookmark Organizer v0.3.0 Capabilities", () => {
   });
 
   describe("UI-ACTION-001: Header Consolidation & Appearance Dock", () => {
-    it("main newtab header contains only 3 permanent actions: Search, Add Group, and More Menu", () => {
+    it("main newtab header contains only Search and More Menu while category section retains Add Group", () => {
       const htmlPath = path.join(appDir, "src", "newtab", "index.html");
       const html = fs.readFileSync(htmlPath, "utf-8");
 
       assert.match(html, /id="openSearchBtn"/);
-      assert.match(html, /id="headerAddGroupBtn"/);
       assert.match(html, /id="moreMenuBtn"/);
+      assert.match(html, /id="addGroupBtn"/);
+      assert.doesNotMatch(html, /id="headerAddGroupBtn"/);
 
-      // Verify Theme and Background are removed from header-actions
+      // Verify Theme, Background, and duplicate Add Group are removed from header-actions
       const headerSection = html.slice(html.indexOf('<div class="header-actions">'), html.indexOf("</header>"));
+      assert.match(headerSection, /id="openSearchBtn"/);
+      assert.match(headerSection, /id="moreMenuBtn"/);
+      assert.doesNotMatch(headerSection, /id="headerAddGroupBtn"/);
       assert.doesNotMatch(headerSection, /id="themeToggleBtn"/);
       assert.doesNotMatch(headerSection, /id="bgHeaderBtn"/);
     });
