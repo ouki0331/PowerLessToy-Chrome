@@ -10,7 +10,8 @@
 import {
   DEFAULT_DICT_SETTINGS,
   DICT_SETTINGS_STORAGE_KEY,
-  DICT_AI_KEY_STORAGE_KEY
+  DICT_AI_KEY_STORAGE_KEY,
+  DICT_AI_MODELS_CACHE_KEY
 } from "./dict-constants.js";
 import { parseDictCommand, detectLanguage } from "./lang-detector.js";
 import {
@@ -80,8 +81,15 @@ export async function getDictSettings() {
       ...(stored.installedPacks || {})
     }
   };
-  if ((merged.aiProvider || "gemini") === "gemini" && merged.aiModel === "gemini-1.5-flash") {
+  const provider = merged.aiProvider || "gemini";
+  if (provider === "gemini" && merged.aiModel === "gemini-1.5-flash") {
     merged.aiModel = "gemini-2.5-flash";
+  }
+  if (!stored.translateModel || !String(stored.translateModel).trim()) {
+    merged.translateModel = provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash-lite";
+  }
+  if (!["all", "free", "paid"].includes(merged.modelTierFilter)) {
+    merged.modelTierFilter = "all";
   }
   return merged;
 }
@@ -214,7 +222,8 @@ export async function explainWithAi({
   word,
   language,
   contextSentence = "",
-  definitions = []
+  definitions = [],
+  modelOverride = ""
 }) {
   const settings = await getDictSettings();
   if (!settings.enabled || !settings.aiEnabled) {
@@ -226,14 +235,18 @@ export async function explainWithAi({
     throw new Error("No API key configured. Please enter your API key in Settings → Dictionary.");
   }
 
+  const provider = settings.aiProvider || "gemini";
+  const override = typeof modelOverride === "string" ? modelOverride.trim() : "";
+  const model = override || settings.aiModel || (provider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini");
+
   const boundedSentence = (contextSentence || "").trim().slice(0, 300);
-  const cachePayload = `${settings.aiProvider}_${word}_${boundedSentence}`;
+  const cachePayload = `${provider}_${model}_${word}_${boundedSentence}`;
   const cacheKey = await computeStringSha256(cachePayload);
 
   // Check local cache first
   const cached = await getAiCache(cacheKey);
   if (cached) {
-    return { text: cached, cached: true, provider: settings.aiProvider };
+    return { text: cached, cached: true, provider, model };
   }
 
   const prompt = [
@@ -247,8 +260,7 @@ export async function explainWithAi({
 
   let explanationText = "";
 
-  if (settings.aiProvider === "gemini") {
-    const model = settings.aiModel || "gemini-2.5-flash";
+  if (provider === "gemini") {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: "POST",
@@ -260,13 +272,16 @@ export async function explainWithAi({
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(`Gemini API error (${res.status}): ${errBody.slice(0, 150)}`);
+      const baseMsg = `Gemini API error (${res.status}): ${errBody.slice(0, 150)}`;
+      if (res.status === 429) {
+        throw new Error(`${baseMsg} — Rate limit or zero free-tier quota for this model. Try switching to a Free Tier model (e.g., Flash Lite).`);
+      }
+      throw new Error(baseMsg);
     }
     const data = await res.json();
     explanationText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No explanation returned.";
   } else {
     // OpenAI fallback
-    const model = settings.aiModel || "gpt-4o-mini";
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -293,13 +308,16 @@ export async function explainWithAi({
 
   // Save to local cache
   await setAiCache(cacheKey, explanationText);
-  return { text: explanationText, cached: false, provider: settings.aiProvider };
+  return { text: explanationText, cached: false, provider, model };
 }
 
 const RECOMMENDED_GEMINI_MODELS = [
-  "gemini-2.5-flash",
+  "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-3.8-flash",
   "gemini-2.0-flash",
+  "gemini-4-hydrogen",
   "gemini-2.5-pro"
 ];
 
@@ -309,6 +327,59 @@ const RECOMMENDED_OPENAI_MODELS = [
   "gpt-4.1-mini",
   "gpt-4.1"
 ];
+
+const GEMINI_NON_TEXT_SPECIALIZED_RE = /(?:tts|image|omni|robotics|transcribe|vision|embedding|aqa|veo|lyria|banana)/i;
+
+/**
+ * Classify an AI model ID into pricing/quota tiers.
+ */
+export function classifyModelTier(modelId, provider = "gemini") {
+  const id = String(modelId || "").toLowerCase();
+  if (provider === "openai") {
+    return { tier: "paid", highQuota: false };
+  }
+  if (provider === "gemini") {
+    if (GEMINI_NON_TEXT_SPECIALIZED_RE.test(id)) {
+      return { tier: "paid", highQuota: false };
+    }
+    if (id.includes("flash-lite")) {
+      return { tier: "free", highQuota: true };
+    }
+    if (id.includes("flash") || id.includes("hydrogen")) {
+      return { tier: "free", highQuota: false };
+    }
+    return { tier: "paid", highQuota: false };
+  }
+  return { tier: "paid", highQuota: false };
+}
+
+/**
+ * Filter a list of enriched models by tier ("all" | "free" | "paid").
+ */
+export function filterModelsByTier(models, tierFilter = "all") {
+  if (!Array.isArray(models)) return [];
+  if (tierFilter === "free") {
+    return models.filter((m) => m && m.tier === "free");
+  }
+  if (tierFilter === "paid") {
+    return models.filter((m) => m && m.tier === "paid");
+  }
+  return models;
+}
+
+/**
+ * Read cached AI models from storage.
+ */
+export async function getCachedAiModels(provider = null) {
+  const cached = await getStorageItem(DICT_AI_MODELS_CACHE_KEY);
+  if (!cached || typeof cached !== "object" || !Array.isArray(cached.models)) {
+    return [];
+  }
+  if (provider && cached.provider !== provider) {
+    return [];
+  }
+  return cached.models;
+}
 
 const TARGET_LANG_NAMES = {
   ja: "Japanese",
@@ -347,20 +418,30 @@ export async function listAiModels({ provider, apiKey } = {}) {
       )
       .map((m) => {
         const id = m.name.replace(/^models\//, "");
+        const { tier, highQuota } = classifyModelTier(id, "gemini");
         return {
           id,
-          displayName: m.displayName || id
+          displayName: m.displayName || id,
+          tier,
+          highQuota
         };
       })
       .sort((a, b) => {
+        if (a.highQuota !== b.highQuota) return a.highQuota ? -1 : 1;
         const idxA = RECOMMENDED_GEMINI_MODELS.indexOf(a.id);
         const idxB = RECOMMENDED_GEMINI_MODELS.indexOf(b.id);
         if (idxA !== -1 && idxB !== -1) return idxA - idxB;
         if (idxA !== -1) return -1;
         if (idxB !== -1) return 1;
+        if (a.tier !== b.tier) return a.tier === "free" ? -1 : 1;
         return a.id.localeCompare(b.id);
       });
 
+    await setStorageItem(DICT_AI_MODELS_CACHE_KEY, {
+      provider: "gemini",
+      models,
+      fetchedAt: Date.now()
+    });
     return { provider: "gemini", models };
   }
 
@@ -379,10 +460,15 @@ export async function listAiModels({ provider, apiKey } = {}) {
     const rawModels = Array.isArray(data?.data) ? data.data : [];
     const models = rawModels
       .filter((m) => m && typeof m.id === "string" && /^(gpt-|o1|o3|o4)/i.test(m.id))
-      .map((m) => ({
-        id: m.id,
-        displayName: m.id
-      }))
+      .map((m) => {
+        const { tier, highQuota } = classifyModelTier(m.id, "openai");
+        return {
+          id: m.id,
+          displayName: m.id,
+          tier,
+          highQuota
+        };
+      })
       .sort((a, b) => {
         const idxA = RECOMMENDED_OPENAI_MODELS.indexOf(a.id);
         const idxB = RECOMMENDED_OPENAI_MODELS.indexOf(b.id);
@@ -392,6 +478,11 @@ export async function listAiModels({ provider, apiKey } = {}) {
         return a.id.localeCompare(b.id);
       });
 
+    await setStorageItem(DICT_AI_MODELS_CACHE_KEY, {
+      provider: "openai",
+      models,
+      fetchedAt: Date.now()
+    });
     return { provider: "openai", models };
   }
 
@@ -401,7 +492,7 @@ export async function listAiModels({ provider, apiKey } = {}) {
 /**
  * Quick BYOK AI Translation with IndexedDB AI_CACHE caching.
  */
-export async function translateWithAi({ text, targetLang, contextSentence = "" } = {}) {
+export async function translateWithAi({ text, targetLang, contextSentence = "", modelOverride = "" } = {}) {
   const settings = await getDictSettings();
   if (!settings.enabled || !settings.aiEnabled || !settings.translateEnabled) {
     throw new Error("Quick AI translation is disabled in Dictionary Settings.");
@@ -422,9 +513,8 @@ export async function translateWithAi({ text, targetLang, contextSentence = "" }
   const targetLangName = TARGET_LANG_NAMES[resolvedTarget];
 
   const provider = settings.aiProvider || "gemini";
-  const model = provider === "gemini"
-    ? (settings.aiModel || "gemini-2.5-flash")
-    : (settings.aiModel || "gpt-4o-mini");
+  const override = typeof modelOverride === "string" ? modelOverride.trim() : "";
+  const model = override || settings.translateModel || (provider === "gemini" ? "gemini-2.5-flash-lite" : "gpt-4o-mini");
 
   const cachePayload = `translate_${provider}_${model}_${resolvedTarget}_${boundedText}`;
   const cacheKey = await computeStringSha256(cachePayload);
@@ -462,7 +552,11 @@ export async function translateWithAi({ text, targetLang, contextSentence = "" }
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(`Gemini API error (${res.status}): ${errBody.slice(0, 150)}`);
+      const baseMsg = `Gemini API error (${res.status}): ${errBody.slice(0, 150)}`;
+      if (res.status === 429) {
+        throw new Error(`${baseMsg} — Rate limit or zero free-tier quota for this model. Try switching to a Free Tier model (e.g., Flash Lite).`);
+      }
+      throw new Error(baseMsg);
     }
     const data = await res.json();
     translatedText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No translation returned.";

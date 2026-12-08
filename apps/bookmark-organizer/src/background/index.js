@@ -28,6 +28,7 @@ import {
   searchDictionary,
   explainWithAi,
   listAiModels,
+  getCachedAiModels,
   translateWithAi,
   installPack,
   installPackFromChunks,
@@ -902,6 +903,18 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
             apiKey: message.apiKey
           });
           sendResponse({ success: true, result });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === DICT_MESSAGE_TYPES.GET_CACHED_AI_MODELS) {
+      (async () => {
+        try {
+          const models = await getCachedAiModels(message.provider || null);
+          sendResponse({ success: true, models });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
         }

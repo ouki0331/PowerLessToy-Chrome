@@ -74,6 +74,8 @@ import {
   searchDictionary,
   explainWithAi,
   listAiModels,
+  getCachedAiModels,
+  filterModelsByTier,
   installPack,
   installPackFromChunks,
   uninstallPack,
@@ -218,9 +220,17 @@ const elements = {
   get dictAiApiKeyInput() { return el("dictAiApiKeyInput"); },
   get dictAiSaveKeyBtn() { return el("dictAiSaveKeyBtn"); },
   get dictAiKeyStatus() { return el("dictAiKeyStatus"); },
+  get dictModelTierFilterGroup() { return el("dictModelTierFilterGroup"); },
+  get dictTierAllBtn() { return el("dictTierAllBtn"); },
+  get dictTierFreeBtn() { return el("dictTierFreeBtn"); },
+  get dictTierPaidBtn() { return el("dictTierPaidBtn"); },
+  get dictAiModelLabel() { return el("dictAiModelLabel"); },
   get dictAiModelInput() { return el("dictAiModelInput"); },
   get dictAiFetchModelsBtn() { return el("dictAiFetchModelsBtn"); },
   get dictAiModelSelect() { return el("dictAiModelSelect"); },
+  get dictTranslateModelLabel() { return el("dictTranslateModelLabel"); },
+  get dictTranslateModelInput() { return el("dictTranslateModelInput"); },
+  get dictTranslateModelSelect() { return el("dictTranslateModelSelect"); },
   get dictAiModelsStatus() { return el("dictAiModelsStatus"); },
   get dictClearAiCacheBtn() { return el("dictClearAiCacheBtn"); },
   get dictClearHistoryBtn() { return el("dictClearHistoryBtn"); },
@@ -475,6 +485,12 @@ function updateI18nLabels() {
   if (elements.dictTranslateTargetEnOpt) elements.dictTranslateTargetEnOpt.textContent = t("dictTargetLangEn");
   if (elements.dictTranslateTargetZhOpt) elements.dictTranslateTargetZhOpt.textContent = t("dictTargetLangZh");
   if (elements.dictAiFetchModelsBtn) elements.dictAiFetchModelsBtn.textContent = t("dictAiFetchModelsBtn");
+  if (elements.dictAiModelLabel) elements.dictAiModelLabel.textContent = t("dictAiExplainModel");
+  if (elements.dictTranslateModelLabel) elements.dictTranslateModelLabel.textContent = t("dictTranslateModel");
+  if (elements.dictTierAllBtn) elements.dictTierAllBtn.textContent = t("dictModelTierAll");
+  if (elements.dictTierFreeBtn) elements.dictTierFreeBtn.textContent = t("dictModelTierFree");
+  if (elements.dictTierPaidBtn) elements.dictTierPaidBtn.textContent = t("dictModelTierPaid");
+  refreshDictModelDropdowns();
   if (elements.brandTitle) elements.brandTitle.textContent = t("appTitle");
   if (elements.tagline) elements.tagline.textContent = t("tagline");
   if (elements.manageBtnText) elements.manageBtnText.textContent = state.isManageMode ? t("doneManaging") : t("manageMode");
@@ -686,40 +702,83 @@ function setupEventListeners() {
   });
 
   elements.dictAiProviderSelect?.addEventListener("change", async (e) => {
-    await saveDictSettings({ aiProvider: e.target.value });
-    if (elements.dictAiModelSelect) {
-      elements.dictAiModelSelect.replaceChildren();
-      elements.dictAiModelSelect.style.display = "none";
+    const nextProvider = e.target.value;
+    const patch = { aiProvider: nextProvider };
+    const currentExplain = elements.dictAiModelInput?.value.trim() || "";
+    const currentTranslate = elements.dictTranslateModelInput?.value.trim() || "";
+
+    if (nextProvider === "openai") {
+      if (!currentExplain || currentExplain.startsWith("gemini-")) {
+        patch.aiModel = "gpt-4o-mini";
+        if (elements.dictAiModelInput) elements.dictAiModelInput.value = patch.aiModel;
+      }
+      if (!currentTranslate || currentTranslate.startsWith("gemini-")) {
+        patch.translateModel = "gpt-4o-mini";
+        if (elements.dictTranslateModelInput) elements.dictTranslateModelInput.value = patch.translateModel;
+      }
+    } else if (nextProvider === "gemini") {
+      if (!currentExplain || /^(gpt-|o1|o3|o4)/i.test(currentExplain)) {
+        patch.aiModel = "gemini-2.5-flash";
+        if (elements.dictAiModelInput) elements.dictAiModelInput.value = patch.aiModel;
+      }
+      if (!currentTranslate || /^(gpt-|o1|o3|o4)/i.test(currentTranslate)) {
+        patch.translateModel = "gemini-2.5-flash-lite";
+        if (elements.dictTranslateModelInput) elements.dictTranslateModelInput.value = patch.translateModel;
+      }
     }
+
+    await saveDictSettings(patch);
+    dictFetchedModelsCache = await getCachedAiModels(nextProvider).catch(() => []);
+    refreshDictModelDropdowns();
     if (elements.dictAiModelsStatus) {
       elements.dictAiModelsStatus.textContent = "";
       elements.dictAiModelsStatus.style.display = "none";
     }
   });
 
+  elements.dictModelTierFilterGroup?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.(".dict-tier-btn");
+    const tier = btn?.dataset?.tier;
+    if (!tier || !["all", "free", "paid"].includes(tier)) return;
+    dictCurrentTierFilter = tier;
+    updateTierFilterButtons(tier);
+    refreshDictModelDropdowns();
+    await saveDictSettings({ modelTierFilter: tier });
+  });
+
   elements.dictAiModelInput?.addEventListener("change", async (e) => {
     const val = e.target.value.trim();
     await saveDictSettings({ aiModel: val });
-    if (elements.dictAiModelSelect && val) {
-      const hasOption = Array.from(elements.dictAiModelSelect.options).some((opt) => opt.value === val);
-      if (hasOption) {
-        elements.dictAiModelSelect.value = val;
-      }
-    }
+    syncModelSelectToInput(elements.dictAiModelSelect, val);
   });
 
   elements.dictAiModelSelect?.addEventListener("change", async (e) => {
     const selectedModel = e.target.value;
+    if (!selectedModel) return;
     if (elements.dictAiModelInput) {
       elements.dictAiModelInput.value = selectedModel;
     }
     await saveDictSettings({ aiModel: selectedModel });
   });
 
+  elements.dictTranslateModelInput?.addEventListener("change", async (e) => {
+    const val = e.target.value.trim();
+    await saveDictSettings({ translateModel: val });
+    syncModelSelectToInput(elements.dictTranslateModelSelect, val);
+  });
+
+  elements.dictTranslateModelSelect?.addEventListener("change", async (e) => {
+    const selectedModel = e.target.value;
+    if (!selectedModel) return;
+    if (elements.dictTranslateModelInput) {
+      elements.dictTranslateModelInput.value = selectedModel;
+    }
+    await saveDictSettings({ translateModel: selectedModel });
+  });
+
   elements.dictAiFetchModelsBtn?.addEventListener("click", async () => {
     const btn = elements.dictAiFetchModelsBtn;
     const statusEl = elements.dictAiModelsStatus;
-    const selectEl = elements.dictAiModelSelect;
     const provider = elements.dictAiProviderSelect?.value || "gemini";
     const typedKey = elements.dictAiApiKeyInput?.value.trim() || undefined;
 
@@ -733,30 +792,28 @@ function setupEventListeners() {
     try {
       const result = await listAiModels({ provider, apiKey: typedKey });
       const models = Array.isArray(result?.models) ? result.models : [];
+      dictFetchedModelsCache = models;
 
-      if (selectEl) {
-        selectEl.replaceChildren();
-        for (const m of models) {
-          const opt = document.createElement("option");
-          opt.value = m.id;
-          opt.textContent = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
-          selectEl.appendChild(opt);
+      if (models.length > 0) {
+        const patch = {};
+        const currentExplain = elements.dictAiModelInput?.value.trim() || "";
+        if (!currentExplain || !models.some((m) => m.id === currentExplain)) {
+          const fallbackExplain = models[0].id;
+          if (elements.dictAiModelInput) elements.dictAiModelInput.value = fallbackExplain;
+          patch.aiModel = fallbackExplain;
         }
-        selectEl.style.display = models.length > 0 ? "block" : "none";
-
-        if (models.length > 0) {
-          const currentVal = elements.dictAiModelInput?.value.trim() || "";
-          const matchingModel = models.find((m) => m.id === currentVal);
-          const nextModel = matchingModel ? matchingModel.id : models[0].id;
-          selectEl.value = nextModel;
-          if (elements.dictAiModelInput) {
-            elements.dictAiModelInput.value = nextModel;
-          }
-          if (!matchingModel) {
-            await saveDictSettings({ aiModel: nextModel });
-          }
+        const currentTranslate = elements.dictTranslateModelInput?.value.trim() || "";
+        if (!currentTranslate || !models.some((m) => m.id === currentTranslate)) {
+          const preferredTranslate = models.find((m) => m.highQuota) || models.find((m) => m.tier === "free") || models[0];
+          if (elements.dictTranslateModelInput) elements.dictTranslateModelInput.value = preferredTranslate.id;
+          patch.translateModel = preferredTranslate.id;
+        }
+        if (Object.keys(patch).length > 0) {
+          await saveDictSettings(patch);
         }
       }
+
+      refreshDictModelDropdowns();
 
       if (statusEl) {
         statusEl.style.display = "block";
@@ -4325,6 +4382,94 @@ function closeSearchModal() {
   }
 }
 
+let dictFetchedModelsCache = [];
+let dictCurrentTierFilter = "all";
+
+function updateTierFilterButtons(tier) {
+  if (!elements.dictModelTierFilterGroup) return;
+  const buttons = elements.dictModelTierFilterGroup.querySelectorAll(".dict-tier-btn");
+  buttons.forEach((btn) => {
+    const isActive = btn.dataset.tier === tier;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+function syncModelSelectToInput(selectEl, val) {
+  if (!selectEl) return;
+  if (!val) {
+    selectEl.selectedIndex = 0;
+    return;
+  }
+  const hasOption = Array.from(selectEl.options).some((opt) => opt.value === val);
+  if (hasOption) {
+    selectEl.value = val;
+  } else if (selectEl.options.length > 0 && selectEl.options[0].value === "") {
+    selectEl.selectedIndex = 0;
+  }
+}
+
+function populateDictModelSelect(selectEl, inputEl, models, tierFilter) {
+  if (!selectEl) return;
+  selectEl.replaceChildren();
+  if (!Array.isArray(models) || models.length === 0) {
+    selectEl.style.display = "none";
+    return;
+  }
+
+  const filtered = filterModelsByTier(models, tierFilter);
+  if (filtered.length === 0) {
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.disabled = true;
+    emptyOpt.selected = true;
+    emptyOpt.textContent = t("dictAiModelsFilteredEmpty");
+    selectEl.appendChild(emptyOpt);
+    selectEl.style.display = "block";
+    return;
+  }
+
+  const currentVal = inputEl?.value.trim() || "";
+  const hasMatch = filtered.some((m) => m.id === currentVal);
+  if (!hasMatch) {
+    const placeholderOpt = document.createElement("option");
+    placeholderOpt.value = "";
+    placeholderOpt.disabled = true;
+    placeholderOpt.selected = true;
+    placeholderOpt.textContent = currentVal ? `${currentVal}` : "—";
+    selectEl.appendChild(placeholderOpt);
+  }
+
+  for (const m of filtered) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    const tierTag = m.tier === "free" ? t("dictModelTierFreeTag") : t("dictModelTierPaidTag");
+    const namePart = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+    opt.textContent = `[${tierTag}] ${namePart}`;
+    selectEl.appendChild(opt);
+  }
+
+  selectEl.style.display = "block";
+  if (hasMatch) {
+    selectEl.value = currentVal;
+  }
+}
+
+function refreshDictModelDropdowns() {
+  populateDictModelSelect(
+    elements.dictAiModelSelect,
+    elements.dictAiModelInput,
+    dictFetchedModelsCache,
+    dictCurrentTierFilter
+  );
+  populateDictModelSelect(
+    elements.dictTranslateModelSelect,
+    elements.dictTranslateModelInput,
+    dictFetchedModelsCache,
+    dictCurrentTierFilter
+  );
+}
+
 async function openDictSettingsModal() {
   if (!elements.dictModalBackdrop) return;
   elements.dictModalBackdrop.style.display = "flex";
@@ -4334,6 +4479,9 @@ async function openDictSettingsModal() {
     getAiApiKeyStatus().catch(() => ({ hasKey: false })),
     getInstalledPacks().catch(() => [])
   ]);
+
+  const provider = settings.aiProvider || "gemini";
+  const cachedModels = await getCachedAiModels(provider).catch(() => []);
 
   if (elements.dictMasterToggle) {
     elements.dictMasterToggle.checked = Boolean(settings.enabled);
@@ -4378,17 +4526,21 @@ async function openDictSettingsModal() {
   }
 
   if (elements.dictAiProviderSelect) {
-    elements.dictAiProviderSelect.value = settings.aiProvider || "gemini";
+    elements.dictAiProviderSelect.value = provider;
   }
 
   if (elements.dictAiModelInput) {
-    elements.dictAiModelInput.value = settings.aiModel || "gemini-2.5-flash";
+    elements.dictAiModelInput.value = settings.aiModel || (provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
   }
 
-  if (elements.dictAiModelSelect) {
-    elements.dictAiModelSelect.replaceChildren();
-    elements.dictAiModelSelect.style.display = "none";
+  if (elements.dictTranslateModelInput) {
+    elements.dictTranslateModelInput.value = settings.translateModel || (provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash-lite");
   }
+
+  dictCurrentTierFilter = ["all", "free", "paid"].includes(settings.modelTierFilter) ? settings.modelTierFilter : "all";
+  updateTierFilterButtons(dictCurrentTierFilter);
+  dictFetchedModelsCache = Array.isArray(cachedModels) ? cachedModels : [];
+  refreshDictModelDropdowns();
 
   if (elements.dictAiModelsStatus) {
     elements.dictAiModelsStatus.textContent = "";

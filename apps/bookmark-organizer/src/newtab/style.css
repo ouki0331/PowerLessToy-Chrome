@@ -3911,6 +3911,50 @@ mark.search-highlight {
   gap: 6px;
 }
 
+.dict-models-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dict-tier-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background-color: var(--bg-segmented);
+  padding: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+}
+
+.dict-tier-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.dict-tier-btn:hover {
+  color: var(--text-main);
+  background-color: var(--bg-hover);
+}
+
+.dict-tier-btn.is-active {
+  color: var(--text-main);
+  font-weight: 600;
+  background-color: var(--bg-segmented-active);
+  box-shadow: var(--shadow-segmented);
+}
+
 .dict-license-text {
   font-size: 11.5px;
   color: var(--text-muted);

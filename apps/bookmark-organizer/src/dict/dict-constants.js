@@ -20,6 +20,7 @@ export const DICT_STORES = {
 
 export const DICT_SETTINGS_STORAGE_KEY = "powerless_toy_dict_settings";
 export const DICT_AI_KEY_STORAGE_KEY = "powerless_toy_dict_ai_key";
+export const DICT_AI_MODELS_CACHE_KEY = "powerless_toy_dict_ai_models_cache";
 
 export const DEFAULT_DICT_SETTINGS = {
   enabled: false,
@@ -31,6 +32,8 @@ export const DEFAULT_DICT_SETTINGS = {
   aiEnabled: false,
   aiProvider: "gemini", // "gemini" | "openai"
   aiModel: "gemini-2.5-flash",
+  translateModel: "gemini-2.5-flash-lite",
+  modelTierFilter: "all", // "all" | "free" | "paid"
   translateEnabled: true,
   translateTargetLang: "ja", // "ja" | "en" | "zh"
   installedPacks: {
@@ -53,6 +56,7 @@ export const DICT_MESSAGE_TYPES = {
   GET_PACK_STATUS: "DICT_GET_PACK_STATUS",
   AI_EXPLAIN: "DICT_AI_EXPLAIN",
   LIST_AI_MODELS: "DICT_LIST_AI_MODELS",
+  GET_CACHED_AI_MODELS: "DICT_GET_CACHED_AI_MODELS",
   TRANSLATE: "DICT_TRANSLATE",
   CLEAR_CACHE: "DICT_CLEAR_CACHE",
   CLEAR_HISTORY: "DICT_CLEAR_HISTORY"

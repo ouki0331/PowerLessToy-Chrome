@@ -20,6 +20,7 @@
   window.__POWERLESS_TOY_DICT_SELECTION_INITIALIZED__ = true;
 
   const SETTINGS_KEY = "powerless_toy_dict_settings";
+  const MODELS_CACHE_KEY = "powerless_toy_dict_ai_models_cache";
   const LANG_KEY = "powerless_toy_lang";
   const HOST_ID = "powerless-toy-dict-host";
   const DEDUP_WINDOW_MS = 300;
@@ -31,11 +32,17 @@
     tooltipEnabled: true,
     selectionShortcutEnabled: true,
     aiEnabled: false,
+    aiProvider: "gemini",
+    aiModel: "gemini-2.5-flash",
+    translateModel: "gemini-2.5-flash-lite",
+    modelTierFilter: "all",
     translateEnabled: true,
     translateTargetLang: "ja"
   };
 
   let currentSettings = { ...DEFAULT_SETTINGS };
+  let cachedAiModels = [];
+  let cachedModelsProvider = null;
   let currentUiLang = resolveFallbackLang();
   let hostEl = null;
   let shadowRoot = null;
@@ -71,7 +78,14 @@
       targetLangJa: "Japanese",
       targetLangEn: "English",
       targetLangZh: "Chinese",
-      cached: "Cached"
+      cached: "Cached",
+      modelSelectLabel: "Translation model",
+      explainModelSelectLabel: "Explanation model",
+      tierFree: "Free",
+      tierAll: "All",
+      tierFreeBadge: "Free",
+      tierPaidBadge: "Paid",
+      tierToggleTitle: "Toggle Free Tier / All models"
     },
     ja: {
       tooltip: "辞書",
@@ -96,7 +110,14 @@
       targetLangJa: "日本語",
       targetLangEn: "英語",
       targetLangZh: "中国語",
-      cached: "キャッシュ"
+      cached: "キャッシュ",
+      modelSelectLabel: "翻訳モデル",
+      explainModelSelectLabel: "解説モデル",
+      tierFree: "無料",
+      tierAll: "すべて",
+      tierFreeBadge: "無料",
+      tierPaidBadge: "有料",
+      tierToggleTitle: "無料枠 / すべてを切り替え"
     }
   };
 
@@ -118,11 +139,28 @@
       return { ...DEFAULT_SETTINGS };
     }
     const targetLang = raw.translateTargetLang;
+    const aiProvider = raw.aiProvider === "openai" ? "openai" : "gemini";
+    const rawAiModel = (typeof raw.aiModel === "string" && raw.aiModel.trim())
+      ? raw.aiModel.trim()
+      : "";
+    const aiModel = rawAiModel
+      ? (aiProvider === "gemini" && rawAiModel === "gemini-1.5-flash" ? "gemini-2.5-flash" : rawAiModel)
+      : (aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
+    const translateModel = (typeof raw.translateModel === "string" && raw.translateModel.trim())
+      ? raw.translateModel.trim()
+      : (aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash-lite");
+    const modelTierFilter = (raw.modelTierFilter === "free" || raw.modelTierFilter === "paid" || raw.modelTierFilter === "all")
+      ? raw.modelTierFilter
+      : "all";
     return {
       enabled: Boolean(raw.enabled),
       tooltipEnabled: raw.tooltipEnabled !== false,
       selectionShortcutEnabled: raw.selectionShortcutEnabled !== false,
       aiEnabled: Boolean(raw.aiEnabled),
+      aiProvider,
+      aiModel,
+      translateModel,
+      modelTierFilter,
       translateEnabled: raw.translateEnabled !== false,
       translateTargetLang: (targetLang === "ja" || targetLang === "en" || targetLang === "zh")
         ? targetLang
@@ -502,6 +540,49 @@
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
+    }
+    .pt-dict-model-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+    }
+    .pt-dict-model-select {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      padding: 0 6px;
+      border: 1px solid var(--pt-border);
+      border-radius: 6px;
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .pt-dict-tier-pill {
+      height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--pt-border);
+      border-radius: 999px;
+      background: var(--pt-bg);
+      color: var(--pt-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.12s ease;
+    }
+    .pt-dict-tier-pill:hover {
+      border-color: var(--pt-accent);
+      color: var(--pt-text);
+    }
+    .pt-dict-tier-pill.is-free {
+      border-color: var(--pt-accent);
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
     }
     .pt-dict-translate-source {
       font-size: 12px;
@@ -1181,8 +1262,70 @@
       shell.body.appendChild(entryDiv);
     });
 
-    // Optional AI Context Explanation button
+    // Optional AI Context Explanation controls (with inline model selector & Free/All filter)
     if (currentSettings.aiEnabled) {
+      let activeExplainModel = currentSettings.aiModel || (currentSettings.aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
+      let explainTierMode = currentSettings.modelTierFilter === "free" ? "free" : "all";
+      let hasRunExplain = false;
+
+      const aiSection = document.createElement("div");
+      aiSection.style.display = "flex";
+      aiSection.style.flexDirection = "column";
+      aiSection.style.gap = "6px";
+
+      const explainModelRow = document.createElement("div");
+      explainModelRow.style.display = "flex";
+      explainModelRow.style.alignItems = "center";
+      explainModelRow.style.gap = "6px";
+
+      const explainModelSelect = document.createElement("select");
+      explainModelSelect.className = "pt-dict-model-select";
+      explainModelSelect.setAttribute("aria-label", labels.explainModelSelectLabel);
+      explainModelRow.appendChild(explainModelSelect);
+
+      const explainTierBtn = document.createElement("button");
+      explainTierBtn.type = "button";
+      explainTierBtn.className = "pt-dict-tier-pill";
+      explainTierBtn.title = labels.tierToggleTitle;
+      explainModelRow.appendChild(explainTierBtn);
+
+      function syncExplainTierUI() {
+        const isFree = explainTierMode === "free";
+        explainTierBtn.textContent = isFree ? labels.tierFree : labels.tierAll;
+        explainTierBtn.classList.toggle("is-free", isFree);
+        explainTierBtn.setAttribute("aria-pressed", String(isFree));
+      }
+
+      function populateExplainModelSelect() {
+        explainModelSelect.replaceChildren();
+        const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
+        const filtered = explainTierMode === "free"
+          ? available.filter((m) => m && m.tier === "free")
+          : available;
+
+        let hasActive = false;
+        for (const m of filtered) {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
+          const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+          opt.textContent = `[${badge}] ${label}`;
+          if (m.id === activeExplainModel) hasActive = true;
+          explainModelSelect.appendChild(opt);
+        }
+
+        if (!hasActive && activeExplainModel) {
+          const currentOpt = document.createElement("option");
+          currentOpt.value = activeExplainModel;
+          currentOpt.textContent = activeExplainModel;
+          explainModelSelect.insertBefore(currentOpt, explainModelSelect.firstChild);
+        }
+        explainModelSelect.value = activeExplainModel;
+      }
+
+      syncExplainTierUI();
+      populateExplainModelSelect();
+
       const aiBtn = document.createElement("button");
       aiBtn.type = "button";
       aiBtn.className = "pt-dict-ai-btn";
@@ -1195,7 +1338,9 @@
       aiResultBox.className = "pt-dict-ai-box";
       aiResultBox.style.display = "none";
 
-      aiBtn.addEventListener("click", async () => {
+      async function runAiExplain(modelId) {
+        hasRunExplain = true;
+        aiBtn.style.display = "inline-flex";
         aiBtn.disabled = true;
         aiBtnText.textContent = labels.aiExplaining;
         try {
@@ -1207,7 +1352,8 @@
                   word: primary.word,
                   language: detectedLang,
                   contextSentence: context,
-                  definitions: allDefsForAi
+                  definitions: allDefsForAi,
+                  modelOverride: modelId
                 }
               },
               (resp) => {
@@ -1229,7 +1375,8 @@
             titleDiv.className = "pt-dict-ai-title";
             titleDiv.appendChild(createSparklesIcon());
             const titleSpan = document.createElement("span");
-            titleSpan.textContent = `${labels.aiTitle} (${aiResp.result.provider})`;
+            const metaParts = [aiResp.result.provider, aiResp.result.model].filter(Boolean);
+            titleSpan.textContent = `${labels.aiTitle} (${metaParts.join(" · ")})`;
             titleDiv.appendChild(titleSpan);
             aiResultBox.appendChild(titleDiv);
 
@@ -1248,10 +1395,38 @@
           aiBtn.disabled = false;
           aiBtnText.textContent = err?.message || labels.aiFailed;
         }
+      }
+
+      explainTierBtn.addEventListener("click", () => {
+        explainTierMode = explainTierMode === "free" ? "all" : "free";
+        syncExplainTierUI();
+        populateExplainModelSelect();
       });
 
-      shell.body.appendChild(aiBtn);
-      shell.body.appendChild(aiResultBox);
+      explainModelSelect.addEventListener("change", () => {
+        const nextModel = explainModelSelect.value;
+        if (!nextModel) return;
+        activeExplainModel = nextModel;
+        currentSettings.aiModel = nextModel;
+        if (typeof chrome !== "undefined" && chrome.storage?.local?.get && chrome.storage?.local?.set) {
+          chrome.storage.local.get([SETTINGS_KEY], (stored) => {
+            const existing = (stored && typeof stored[SETTINGS_KEY] === "object" && stored[SETTINGS_KEY]) || {};
+            chrome.storage.local.set({ [SETTINGS_KEY]: { ...existing, aiModel: nextModel } });
+          });
+        }
+        if (hasRunExplain) {
+          runAiExplain(nextModel);
+        }
+      });
+
+      aiBtn.addEventListener("click", () => {
+        runAiExplain(activeExplainModel);
+      });
+
+      aiSection.appendChild(explainModelRow);
+      aiSection.appendChild(aiBtn);
+      aiSection.appendChild(aiResultBox);
+      shell.body.appendChild(aiSection);
     }
 
     if (res.packInfo?.name) {
@@ -1268,6 +1443,8 @@
     const cleanText = (text || "").trim().slice(0, MAX_TRANSLATE_LEN);
     if (!cleanText) return;
 
+    await ensureHydrated();
+
     const labels = getLabels();
     const shell = renderPopoverShell(labels.translateTitle, anchorRect);
     if (!shell) return;
@@ -1275,6 +1452,8 @@
     let activeTargetLang = (targetLang === "ja" || targetLang === "en" || targetLang === "zh")
       ? targetLang
       : (currentSettings.translateTargetLang || "ja");
+    let activeModel = currentSettings.translateModel || (currentSettings.aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash-lite");
+    let localTierMode = currentSettings.modelTierFilter === "free" ? "free" : "all";
     let currentTranslatedText = "";
 
     // Build Translation header: icon + "Translate" + target language <select>
@@ -1301,6 +1480,60 @@
     }
     langSelect.value = activeTargetLang;
     shell.titleWrap.appendChild(langSelect);
+
+    // Compact Model Bar right below header
+    const modelBar = document.createElement("div");
+    modelBar.className = "pt-dict-model-bar";
+
+    const modelSelect = document.createElement("select");
+    modelSelect.className = "pt-dict-model-select";
+    modelSelect.setAttribute("aria-label", labels.modelSelectLabel);
+    modelBar.appendChild(modelSelect);
+
+    const tierToggleBtn = document.createElement("button");
+    tierToggleBtn.type = "button";
+    tierToggleBtn.className = "pt-dict-tier-pill";
+    tierToggleBtn.title = labels.tierToggleTitle;
+    modelBar.appendChild(tierToggleBtn);
+
+    shell.card.insertBefore(modelBar, shell.body);
+
+    function syncTierToggleUI() {
+      const isFree = localTierMode === "free";
+      tierToggleBtn.textContent = isFree ? labels.tierFree : labels.tierAll;
+      tierToggleBtn.classList.toggle("is-free", isFree);
+      tierToggleBtn.setAttribute("aria-pressed", String(isFree));
+    }
+
+    function populateModelSelect() {
+      modelSelect.replaceChildren();
+      const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
+      const filtered = localTierMode === "free"
+        ? available.filter((m) => m && m.tier === "free")
+        : available;
+
+      let hasActive = false;
+      for (const m of filtered) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
+        const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+        opt.textContent = `[${badge}] ${label}`;
+        if (m.id === activeModel) hasActive = true;
+        modelSelect.appendChild(opt);
+      }
+
+      if (!hasActive && activeModel) {
+        const currentOpt = document.createElement("option");
+        currentOpt.value = activeModel;
+        currentOpt.textContent = activeModel;
+        modelSelect.insertBefore(currentOpt, modelSelect.firstChild);
+      }
+      modelSelect.value = activeModel;
+    }
+
+    syncTierToggleUI();
+    populateModelSelect();
 
     // Header actions: Pronounce + Copy + Close
     shell.actions.replaceChildren();
@@ -1331,9 +1564,10 @@
 
     shell.actions.appendChild(shell.closeBtn);
 
-    async function runTranslationRequest(nextTargetLang) {
+    async function runTranslationRequest(nextTargetLang, nextModel = activeModel) {
       const seq = ++activeLookupSeq;
       activeTargetLang = nextTargetLang;
+      activeModel = nextModel;
       currentTranslatedText = "";
 
       shell.body.replaceChildren();
@@ -1358,7 +1592,8 @@
               params: {
                 text: cleanText,
                 targetLang: nextTargetLang,
-                contextSentence: context
+                contextSentence: context,
+                modelOverride: nextModel
               }
             },
             (response) => {
@@ -1418,10 +1653,36 @@
     }
 
     langSelect.addEventListener("change", () => {
-      runTranslationRequest(langSelect.value);
+      runTranslationRequest(langSelect.value, activeModel);
     });
 
-    await runTranslationRequest(activeTargetLang);
+    tierToggleBtn.addEventListener("click", () => {
+      localTierMode = localTierMode === "free" ? "all" : "free";
+      syncTierToggleUI();
+      populateModelSelect();
+    });
+
+    modelSelect.addEventListener("change", () => {
+      const nextModel = modelSelect.value;
+      if (!nextModel) return;
+      activeModel = nextModel;
+      currentSettings.translateModel = nextModel;
+      if (typeof chrome !== "undefined" && chrome.storage?.local?.get && chrome.storage?.local?.set) {
+        chrome.storage.local.get(SETTINGS_KEY, (res) => {
+          if (chrome.runtime?.lastError) return;
+          const prev = (res && typeof res[SETTINGS_KEY] === "object" && res[SETTINGS_KEY]) ? res[SETTINGS_KEY] : {};
+          chrome.storage.local.set({
+            [SETTINGS_KEY]: {
+              ...prev,
+              translateModel: nextModel
+            }
+          });
+        });
+      }
+      runTranslationRequest(activeTargetLang, nextModel);
+    });
+
+    await runTranslationRequest(activeTargetLang, activeModel);
   }
 
   function tryTriggerFromSelection(explicitText = "") {
@@ -1557,12 +1818,25 @@
     });
   }
 
-  function applySettingsUpdate(newRawSettings, newLang) {
+  function applyModelsCacheUpdate(rawCache) {
+    if (rawCache && typeof rawCache === "object" && Array.isArray(rawCache.models)) {
+      cachedModelsProvider = rawCache.provider || null;
+      cachedAiModels = rawCache.models;
+    } else {
+      cachedModelsProvider = null;
+      cachedAiModels = [];
+    }
+  }
+
+  function applySettingsUpdate(newRawSettings, newLang, newModelsCache) {
     if (newLang === "en" || newLang === "ja") {
       currentUiLang = newLang;
     }
     if (newRawSettings !== undefined) {
       currentSettings = mergeSettings(newRawSettings);
+    }
+    if (newModelsCache !== undefined) {
+      applyModelsCacheUpdate(newModelsCache);
     }
     if (!isAnyFeatureActive() && !popoverEl) {
       teardownHost();
@@ -1573,23 +1847,38 @@
     }
   }
 
-  // Initial settings hydration
-  if (typeof chrome !== "undefined" && chrome.storage?.local?.get) {
-    chrome.storage.local.get([SETTINGS_KEY, LANG_KEY], (res) => {
-      if (chrome.runtime?.lastError) return;
-      applySettingsUpdate(res?.[SETTINGS_KEY], res?.[LANG_KEY]);
-    });
+  let hydratedPromise = null;
+  function ensureHydrated() {
+    if (hydratedPromise) return hydratedPromise;
+    if (typeof chrome !== "undefined" && chrome.storage?.local?.get) {
+      hydratedPromise = new Promise((resolve) => {
+        chrome.storage.local.get([SETTINGS_KEY, LANG_KEY, MODELS_CACHE_KEY], (res) => {
+          if (!chrome.runtime?.lastError && res) {
+            applySettingsUpdate(res?.[SETTINGS_KEY], res?.[LANG_KEY], res?.[MODELS_CACHE_KEY]);
+          }
+          resolve();
+        });
+      });
+    } else {
+      hydratedPromise = Promise.resolve();
+    }
+    return hydratedPromise;
   }
+
+  // Initial settings hydration
+  ensureHydrated();
 
   if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local") return;
       const hasSettings = Boolean(changes[SETTINGS_KEY]);
       const hasLang = Boolean(changes[LANG_KEY]);
-      if (!hasSettings && !hasLang) return;
+      const hasModelsCache = Boolean(changes[MODELS_CACHE_KEY]);
+      if (!hasSettings && !hasLang && !hasModelsCache) return;
       applySettingsUpdate(
         hasSettings ? changes[SETTINGS_KEY].newValue : undefined,
-        hasLang ? changes[LANG_KEY].newValue : undefined
+        hasLang ? changes[LANG_KEY].newValue : undefined,
+        hasModelsCache ? changes[MODELS_CACHE_KEY].newValue : undefined
       );
     });
   }

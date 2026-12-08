@@ -435,13 +435,25 @@
               <div id="dictAiKeyStatus" style="font-size: 11px; color: var(--success); display: none; margin-top: 4px;">Key saved securely in local storage.</div>
             </div>
             <div class="dict-form-row">
-              <label class="form-label" id="dictAiModelLabel" for="dictAiModelInput">Model Name</label>
-              <div style="display: flex; gap: 8px;">
-                <input type="text" id="dictAiModelInput" class="form-input" placeholder="gemini-2.5-flash / gpt-4o-mini">
+              <div class="dict-models-toolbar">
                 <button type="button" id="dictAiFetchModelsBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Fetch Models</button>
+                <div id="dictModelTierFilterGroup" class="dict-tier-filter-group" role="group" aria-label="Model tier filter">
+                  <button type="button" class="dict-tier-btn is-active" data-tier="all" id="dictTierAllBtn">All</button>
+                  <button type="button" class="dict-tier-btn" data-tier="free" id="dictTierFreeBtn">Free Tier</button>
+                  <button type="button" class="dict-tier-btn" data-tier="paid" id="dictTierPaidBtn">Paid / Pro</button>
+                </div>
               </div>
-              <select id="dictAiModelSelect" class="form-input" style="display: none;"></select>
               <div id="dictAiModelsStatus" style="font-size: 11px; display: none; margin-top: 2px;"></div>
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictAiModelLabel" for="dictAiModelInput">Dictionary Explanation Model</label>
+              <input type="text" id="dictAiModelInput" class="form-input" placeholder="gemini-2.5-flash / gpt-4o-mini">
+              <select id="dictAiModelSelect" class="form-input" style="display: none;"></select>
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTranslateModelLabel" for="dictTranslateModelInput">Translation Model</label>
+              <input type="text" id="dictTranslateModelInput" class="form-input" placeholder="gemini-2.5-flash-lite / gpt-4o-mini">
+              <select id="dictTranslateModelSelect" class="form-input" style="display: none;"></select>
             </div>
             <div style="display: flex; gap: 10px; margin-top: 6px;">
               <button type="button" id="dictClearAiCacheBtn" class="btn btn-ghost btn-sm">Clear AI Cache</button>

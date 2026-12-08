@@ -39,6 +39,7 @@ import {
   DICT_STORES,
   DEFAULT_DICT_SETTINGS,
   DICT_SETTINGS_STORAGE_KEY,
+  DICT_AI_MODELS_CACHE_KEY,
   DICT_MESSAGE_TYPES
 } from "../src/dict/dict-constants.js";
 
@@ -69,7 +70,11 @@ import {
   getAiApiKeyStatus,
   saveAiApiKey,
   searchDictionary,
+  explainWithAi,
   listAiModels,
+  getCachedAiModels,
+  classifyModelTier,
+  filterModelsByTier,
   translateWithAi
 } from "../src/dict/dict-service.js";
 
@@ -740,9 +745,12 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
   describe("9. Gemini Model Auto-Detection, Legacy Migration & Quick AI Translation", () => {
     it("migrates legacy gemini-1.5-flash setting to gemini-2.5-flash and exposes translation defaults", async () => {
       assert.equal(DEFAULT_DICT_SETTINGS.aiModel, "gemini-2.5-flash");
+      assert.equal(DEFAULT_DICT_SETTINGS.translateModel, "gemini-2.5-flash-lite");
+      assert.equal(DEFAULT_DICT_SETTINGS.modelTierFilter, "all");
       assert.equal(DEFAULT_DICT_SETTINGS.translateEnabled, true);
       assert.equal(DEFAULT_DICT_SETTINGS.translateTargetLang, "ja");
       assert.equal(DICT_MESSAGE_TYPES.LIST_AI_MODELS, "DICT_LIST_AI_MODELS");
+      assert.equal(DICT_MESSAGE_TYPES.GET_CACHED_AI_MODELS, "DICT_GET_CACHED_AI_MODELS");
       assert.equal(DICT_MESSAGE_TYPES.TRANSLATE, "DICT_TRANSLATE");
 
       await saveDictSettings({
@@ -823,6 +831,7 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
         aiEnabled: true,
         aiProvider: "gemini",
         aiModel: "gemini-2.5-flash",
+        translateModel: "gemini-2.5-flash",
         translateEnabled: true,
         translateTargetLang: "ja"
       });
@@ -978,6 +987,261 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
         assert.equal(createdMenus[0].id, "dict-lookup-selection");
       } finally {
         globalThis.chrome = prevChrome;
+      }
+    });
+  });
+
+  describe("10. Model Tier Classification, Filtering, Caching & Separate Translation Model", () => {
+    it("classifyModelTier and filterModelsByTier separate Gemini Free Tier vs Paid/Pro and OpenAI", () => {
+      assert.deepEqual(classifyModelTier("gemini-2.5-flash-lite", "gemini"), { tier: "free", highQuota: true });
+      assert.deepEqual(classifyModelTier("gemini-3.5-flash-lite", "gemini"), { tier: "free", highQuota: true });
+      assert.deepEqual(classifyModelTier("gemini-2.5-flash", "gemini"), { tier: "free", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-4-hydrogen", "gemini"), { tier: "free", highQuota: false });
+
+      assert.deepEqual(classifyModelTier("gemini-2.5-pro", "gemini"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-4-neon", "gemini"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-4-carbon", "gemini"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-4-argon", "gemini"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-2.5-flash-preview-tts", "gemini"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gemini-2.5-flash-image", "gemini"), { tier: "paid", highQuota: false });
+
+      assert.deepEqual(classifyModelTier("gpt-4o-mini", "openai"), { tier: "paid", highQuota: false });
+      assert.deepEqual(classifyModelTier("gpt-4o", "openai"), { tier: "paid", highQuota: false });
+
+      const sampleModels = [
+        { id: "gemini-2.5-flash-lite", ...classifyModelTier("gemini-2.5-flash-lite", "gemini") },
+        { id: "gemini-2.5-flash", ...classifyModelTier("gemini-2.5-flash", "gemini") },
+        { id: "gemini-2.5-pro", ...classifyModelTier("gemini-2.5-pro", "gemini") },
+        { id: "gemini-2.5-flash-image", ...classifyModelTier("gemini-2.5-flash-image", "gemini") }
+      ];
+
+      assert.equal(filterModelsByTier(sampleModels, "all").length, 4);
+      assert.deepEqual(
+        filterModelsByTier(sampleModels, "free").map((m) => m.id),
+        ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+      );
+      assert.deepEqual(
+        filterModelsByTier(sampleModels, "paid").map((m) => m.id),
+        ["gemini-2.5-pro", "gemini-2.5-flash-image"]
+      );
+    });
+
+    it("listAiModels enriches and caches models, and getCachedAiModels retrieves them by provider", async () => {
+      await saveAiApiKey("test-gemini-cache-key");
+      const originalFetch = globalThis.fetch;
+
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          models: [
+            { name: "models/gemini-2.5-pro", displayName: "Gemini 2.5 Pro", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-2.5-flash-image", displayName: "Gemini 2.5 Flash Image", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-2.5-flash", displayName: "Gemini 2.5 Flash", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", supportedGenerationMethods: ["generateContent"] }
+          ]
+        })
+      });
+
+      try {
+        const res = await listAiModels({ provider: "gemini" });
+        assert.deepEqual(
+          res.models.map((m) => ({ id: m.id, tier: m.tier, highQuota: m.highQuota })),
+          [
+            { id: "gemini-2.5-flash-lite", tier: "free", highQuota: true },
+            { id: "gemini-2.5-flash", tier: "free", highQuota: false },
+            { id: "gemini-2.5-pro", tier: "paid", highQuota: false },
+            { id: "gemini-2.5-flash-image", tier: "paid", highQuota: false }
+          ]
+        );
+
+        const cachedGemini = await getCachedAiModels("gemini");
+        assert.equal(cachedGemini.length, 4);
+        assert.equal(cachedGemini[0].id, "gemini-2.5-flash-lite");
+
+        const cachedOpenai = await getCachedAiModels("openai");
+        assert.deepEqual(cachedOpenai, []);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("translateWithAi uses translateModel and modelOverride independently from aiModel used by explainWithAi", async () => {
+      await saveDictSettings({
+        enabled: true,
+        aiEnabled: true,
+        aiProvider: "gemini",
+        aiModel: "gemini-2.5-pro",
+        translateModel: "gemini-2.5-flash-lite",
+        translateEnabled: true,
+        translateTargetLang: "ja"
+      });
+      await saveAiApiKey("test-split-models-key");
+
+      const originalFetch = globalThis.fetch;
+      const calledUrls = [];
+
+      globalThis.fetch = async (url) => {
+        calledUrls.push(String(url));
+        return {
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "Mock AI response" }] } }]
+          })
+        };
+      };
+
+      try {
+        await explainWithAi({ word: "resilient", language: "en", contextSentence: "She is resilient." });
+        assert.ok(calledUrls[0].includes("/models/gemini-2.5-pro:generateContent"));
+
+        const tr1 = await translateWithAi({ text: "Hello world", targetLang: "ja" });
+        assert.equal(tr1.model, "gemini-2.5-flash-lite");
+        assert.ok(calledUrls[1].includes("/models/gemini-2.5-flash-lite:generateContent"));
+
+        const tr2 = await translateWithAi({
+          text: "Hello override",
+          targetLang: "ja",
+          modelOverride: "gemini-2.0-flash"
+        });
+        assert.equal(tr2.model, "gemini-2.0-flash");
+        assert.ok(calledUrls[2].includes("/models/gemini-2.0-flash:generateContent"));
+      } finally {
+        globalThis.fetch = originalFetch;
+        await saveDictSettings({ ...DEFAULT_DICT_SETTINGS });
+      }
+    });
+
+    it("translateWithAi appends helpful Free Tier hint on HTTP 429", async () => {
+      await saveDictSettings({
+        enabled: true,
+        aiEnabled: true,
+        aiProvider: "gemini",
+        translateModel: "gemini-2.5-pro",
+        translateEnabled: true,
+        translateTargetLang: "ja"
+      });
+      await saveAiApiKey("test-429-key");
+
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 429,
+        text: async () => "Quota exceeded for quota metric"
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await translateWithAi({ text: "Rate limited text", targetLang: "ja" });
+          },
+          (err) => {
+            assert.match(err.message, /429/);
+            assert.match(err.message, /Free Tier model/i);
+            assert.match(err.message, /Flash Lite/i);
+            return true;
+          }
+        );
+      } finally {
+        globalThis.fetch = originalFetch;
+        await saveDictSettings({ ...DEFAULT_DICT_SETTINGS });
+      }
+    });
+
+    it("background DICT_GET_CACHED_AI_MODELS returns cached models", async () => {
+      const prevChrome = globalThis.chrome;
+      const listeners = [];
+      const cachedModels = [{ id: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", tier: "free", highQuota: true }];
+      const storageState = {
+        [DICT_AI_MODELS_CACHE_KEY]: { provider: "gemini", models: cachedModels, fetchedAt: Date.now() }
+      };
+
+      globalThis.chrome = {
+        runtime: {
+          onInstalled: { addListener: () => {} },
+          onStartup: { addListener: () => {} },
+          onMessage: { addListener: (fn) => listeners.push(fn) },
+          getURL: (p) => `chrome-extension://test-ext/${p}`,
+          id: "test-ext"
+        },
+        storage: {
+          local: {
+            get: async (key) => (typeof key === "string" ? { [key]: storageState[key] } : { ...storageState }),
+            set: async (obj) => { Object.assign(storageState, obj); }
+          },
+          onChanged: { addListener: () => {} }
+        },
+        contextMenus: { removeAll: async () => {}, create: () => {}, onClicked: { addListener: () => {} } },
+        commands: { onCommand: { addListener: () => {} }, getAll: async () => [] },
+        tabs: { query: async () => [], onActivated: { addListener: () => {} }, onUpdated: { addListener: () => {} } },
+        windows: { onFocusChanged: { addListener: () => {} } },
+        action: { onClicked: { addListener: () => {} }, setIcon: async () => {}, setTitle: async () => {} }
+      };
+
+      try {
+        await import(`../src/background/index.js?dict_cached_models_test=${Date.now()}`);
+        assert.ok(listeners.length > 0);
+        const listener = listeners[listeners.length - 1];
+
+        const resp = await new Promise((resolve) => {
+          listener({ type: DICT_MESSAGE_TYPES.GET_CACHED_AI_MODELS, provider: "gemini" }, {}, resolve);
+        });
+        assert.equal(resp.success, true);
+        assert.deepEqual(resp.models, cachedModels);
+      } finally {
+        globalThis.chrome = prevChrome;
+      }
+    });
+
+    it("explainWithAi supports modelOverride with per-model cache separation and 429 hint", async () => {
+      await clearAiCache();
+      await saveDictSettings({
+        enabled: true,
+        aiEnabled: true,
+        aiProvider: "gemini",
+        aiModel: "gemini-2.5-flash"
+      });
+      await saveAiApiKey("test-explain-override-key");
+
+      const originalFetch = globalThis.fetch;
+      const calledUrls = [];
+      let should429 = false;
+
+      globalThis.fetch = async (url) => {
+        calledUrls.push(String(url));
+        if (should429) {
+          return { ok: false, status: 429, text: async () => "Quota exceeded" };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: `Explained via ${url}` }] } }]
+          })
+        };
+      };
+
+      try {
+        const res1 = await explainWithAi({ word: "ephemeral", language: "en", contextSentence: "Ephemeral joy." });
+        assert.equal(res1.model, "gemini-2.5-flash");
+        assert.equal(res1.cached, false);
+
+        const res2 = await explainWithAi({
+          word: "ephemeral",
+          language: "en",
+          contextSentence: "Ephemeral joy.",
+          modelOverride: "gemini-3.5-flash-lite"
+        });
+        assert.equal(res2.model, "gemini-3.5-flash-lite");
+        assert.equal(res2.cached, false);
+        assert.equal(calledUrls.length, 2);
+        assert.match(calledUrls[1], /models\/gemini-3\.5-flash-lite:generateContent/);
+
+        should429 = true;
+        await assert.rejects(
+          () => explainWithAi({ word: "quota-word", language: "en", modelOverride: "gemini-2.5-pro" }),
+          /Free Tier model/i
+        );
+      } finally {
+        globalThis.fetch = originalFetch;
       }
     });
   });
