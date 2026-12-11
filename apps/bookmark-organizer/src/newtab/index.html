@@ -54,7 +54,7 @@
             <div class="menu-section-label" id="menuSectionData">Data</div>
             <button id="importJsonBtn" class="menu-item" role="menuitem" type="button">
               <span id="importBtnIcon" class="icon-slot" aria-hidden="true"></span>
-              <span id="importBtnText">Import Bookmarks (JSON)</span>
+              <span id="importBtnText">Import Bookmarks</span>
             </button>
             <button id="exportBackupBtn" class="menu-item" role="menuitem" type="button">
               <span id="exportBtnIcon" class="icon-slot" aria-hidden="true"></span>
@@ -78,6 +78,7 @@
           </div>
         </div>
         <input type="file" id="importFileInput" accept=".json,application/json" style="display: none;">
+        <input type="file" id="importHtmlFileInput" accept=".html,.htm,text/html" style="display: none;">
       </div>
     </div>
   </header>
@@ -85,8 +86,16 @@
   <!-- Category Track -->
   <nav class="category-nav-wrapper" aria-label="Bookmark Categories">
     <div class="category-track">
-      <div class="category-tabs" id="categoryTabs" role="tablist" aria-label="Categories">
-        <!-- Rendered dynamically -->
+      <div class="category-tabs-scroller" id="categoryTabsScroller">
+        <button id="categoryScrollLeftBtn" class="category-scroll-btn category-scroll-left" type="button" aria-label="Previous tabs" title="Previous tabs" style="display: none;">
+          <span class="icon-slot" aria-hidden="true"></span>
+        </button>
+        <div class="category-tabs" id="categoryTabs" role="tablist" aria-label="Categories">
+          <!-- Rendered dynamically -->
+        </div>
+        <button id="categoryScrollRightBtn" class="category-scroll-btn category-scroll-right" type="button" aria-label="Next tabs" title="Next tabs" style="display: none;">
+          <span class="icon-slot" aria-hidden="true"></span>
+        </button>
       </div>
       <button id="addCategoryBtn" class="category-action-btn" style="display: none;">
         <span class="icon-slot" aria-hidden="true"></span>
@@ -173,6 +182,14 @@
           </button>
           <button id="sortCreatedBtn" class="btn btn-ghost btn-sm btn-icon cat-sort-btn" type="button" data-sort="created_at" title="Sort by Created Date" aria-label="Sort by Created Date" aria-pressed="false">
             <span class="icon-slot"></span>
+          </button>
+        </div>
+        <div class="cat-sort-controls cat-layout-controls" id="catLayoutControls" role="group" aria-label="Group layout">
+          <button id="layoutGridBtn" class="btn btn-ghost btn-sm btn-icon cat-sort-btn" type="button" data-layout="grid" title="Card Grid View" aria-label="Card Grid View" aria-pressed="true">
+            <span class="icon-slot" aria-hidden="true"></span>
+          </button>
+          <button id="layoutRowsBtn" class="btn btn-ghost btn-sm btn-icon cat-sort-btn" type="button" data-layout="rows" title="Full-Width Row View" aria-label="Full-Width Row View" aria-pressed="false">
+            <span class="icon-slot" aria-hidden="true"></span>
           </button>
         </div>
         <div id="catAdminButtons" style="display: none; gap: 6px;">
@@ -469,7 +486,7 @@
             JMdict is property of the Electronic Dictionary Research and Development Group (EDRDG), licensed under CC BY-SA 4.0. Open English WordNet is distributed by the Global WordNet Association under CC BY 4.0.
           </p>
           <div style="font-size: 11px; opacity: 0.65; margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap;">
-            <span>Version 0.5.0</span>
+            <span>Version 0.5.1</span>
             <span>Dictionary DB v2</span>
             <span>Dictionary Manifest v2.0.0</span>
           </div>

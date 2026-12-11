@@ -89,7 +89,7 @@ describe("Bookmark Organizer v0.3.0 Capabilities", () => {
       const manifestPath = path.join(appDir, "manifest.json");
       const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
 
-      assert.match(manifest.version, /^0\.[34]\.\d+$/);
+      assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
       assert.ok(manifest.permissions.includes("storage"));
       assert.ok(manifest.permissions.includes("activeTab"));
       assert.ok(manifest.permissions.includes("scripting"));

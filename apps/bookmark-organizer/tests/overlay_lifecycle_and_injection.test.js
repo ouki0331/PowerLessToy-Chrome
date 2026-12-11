@@ -15,6 +15,7 @@ import {
   updateTabBookmarkIcon,
   DEFAULT_ACTION_ICONS,
   BOOKMARKED_ACTION_ICONS,
+  DOMAIN_ACTION_ICONS,
   DEFAULT_ACTION_TITLE
 } from "../src/background/index.js";
 import {
@@ -708,6 +709,7 @@ describe("Background Dispatch & Service Worker Stability (v0.4.1 Fixes)", () => 
         url: "https://docs.example.com/guide/?utm_source=newsletter&fbclid=123"
       });
 
+      assert.equal(res.state, "exact");
       assert.equal(res.bookmarked, true);
       assert.equal(iconCalls.length, 1);
       assert.deepEqual(iconCalls[0], { tabId: 42, path: BOOKMARKED_ACTION_ICONS });
@@ -716,6 +718,39 @@ describe("Background Dispatch & Service Worker Stability (v0.4.1 Fixes)", () => 
         tabId: 42,
         title: `Bookmarked in ${cat.name} › Core Docs`
       });
+    });
+
+    it("sets DOMAIN_ACTION_ICONS (amber) when same domain is saved but exact URL is not", async () => {
+      const data = await loadWorkbenchData();
+      const cat = data.categories[0];
+      const grp = await addGroup(data, cat.id, "Docs");
+      await addLink(data, grp.id, {
+        name: "API Reference",
+        url: "https://www.docs.example.com/api/v1"
+      });
+      await addLink(data, grp.id, {
+        name: "Changelog",
+        url: "https://docs.example.com/changelog"
+      });
+
+      const res = await updateTabBookmarkIcon(55, {
+        id: 55,
+        url: "https://docs.example.com/guides/quickstart"
+      });
+
+      assert.equal(res.state, "domain");
+      assert.equal(res.bookmarked, false);
+      assert.equal(res.domainMatch.host, "docs.example.com");
+      assert.equal(res.domainMatch.count, 2);
+      assert.equal(iconCalls.length, 1);
+      assert.deepEqual(iconCalls[0], { tabId: 55, path: DOMAIN_ACTION_ICONS });
+      for (const iconMap of [DEFAULT_ACTION_ICONS, BOOKMARKED_ACTION_ICONS, DOMAIN_ACTION_ICONS]) {
+        for (const p of Object.values(iconMap)) {
+          assert.ok(p.startsWith("/"), `MV3 service worker icon path must be root-relative: ${p}`);
+        }
+      }
+      assert.equal(titleCalls.length, 1);
+      assert.match(titleCalls[0].title, /Domain saved \(2 on docs\.example\.com\)/);
     });
 
     it("sets DEFAULT_ACTION_ICONS and default title for non-bookmarked URL", async () => {

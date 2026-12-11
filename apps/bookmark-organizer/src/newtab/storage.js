@@ -215,6 +215,38 @@ export function findDuplicateLink(data, url) {
 }
 
 /**
+ * Find existing bookmarks sharing the same normalized hostname (stripping leading "www.").
+ */
+export function findDomainMatches(data, url) {
+  if (!data || !Array.isArray(data.links) || !url) return null;
+  let targetHost = "";
+  try {
+    targetHost = new URL(String(url).trim()).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  if (!targetHost) return null;
+
+  const matchedLinks = data.links.filter((l) => {
+    if (!l || !l.url) return false;
+    try {
+      const linkHost = new URL(String(l.url).trim()).hostname.toLowerCase().replace(/^www\./, "");
+      return linkHost === targetHost;
+    } catch {
+      return false;
+    }
+  });
+
+  if (matchedLinks.length === 0) return null;
+
+  return {
+    host: targetHost,
+    count: matchedLinks.length,
+    links: matchedLinks
+  };
+}
+
+/**
  * Filter groups for the searchable combobox picker (BMK-CAPTURE-001).
  * Matches Group Name, Tab Name, and existing Link Names / Domains inside the group.
  * Sorted by recent usage first.

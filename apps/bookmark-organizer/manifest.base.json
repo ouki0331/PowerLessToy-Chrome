@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PowerLessToy Bookmark Organizer",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Organize and access project environments and everyday links on Chrome new tab.",
   "chrome_url_overrides": {
     "newtab": "src/newtab/index.html"
@@ -45,7 +45,8 @@
     "tabs",
     "activeTab",
     "scripting",
-    "contextMenus"
+    "contextMenus",
+    "bookmarks"
   ],
   "host_permissions": [
     "https://commons.wikimedia.org/*",

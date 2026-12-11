@@ -1,10 +1,11 @@
-# Bookmark Organizer
+# PowerLessToy Bookmark Organizer
 
-Organize, categorize, and access work projects and environment links directly on Chrome's New Tab page.
+Originally built as a focused New Tab bookmark organizer, **PowerLessToy Bookmark Organizer** has grown into a lightweight, local-first **all-in-one browser productivity workbench** — combining hierarchical bookmark & environment management, global search & quick capture, offline EN/JA dictionaries, and BYOK AI translation/explanation in a single extension.
 
 ## Status
 
-Version 1.1 with advanced Data Safety, Optimistic Concurrency Control, and Safe JSON Import/Export is implemented and verified.
+- **Current Version**: `0.5.1` (Chrome & Firefox Manifest V3)
+- **Release History**: See [`CHANGELOG.md`](../../CHANGELOG.md) for detailed per-version changes.
 
 Product Specification: [`docs/product/bookmark-organizer.md`](../../docs/product/bookmark-organizer.md)
 

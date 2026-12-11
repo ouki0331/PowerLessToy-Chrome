@@ -1,12 +1,19 @@
 # PowerLessToy
 
-PowerLessToy is a collection of focused Chrome extensions designed to simplify bookmark management, web page cleanup, and notification viewing.
+**PowerLessToy** started as a focused bookmark organizer for Chrome's New Tab page and has evolved into a lightweight, **all-in-one browser productivity hub**.
+
+Instead of splitting every everyday browser utility into separate repositories and extensions, PowerLessToy brings the tools you actually reach for during daily browsing and development into one quiet, local-first workbench:
+
+- **Bookmark & Environment Workbench**: Organize project links, dev/test/prod environments, and everyday sites by Workspace Tab and Group, with global search (`Ctrl/Cmd+K`), quick capture (`Ctrl/Cmd+Shift+K`), drag-and-drop reorganization, local browser/HTML/JSON import, 3-state toolbar bookmark indicator, and customizable themes & backgrounds.
+- **Offline Dictionary & Quick AI Translate**: Select any word or phrase on any web page for instant offline EN-EN / JA-EN / EN-JA lookup (powered by local IndexedDB packs) or Bring-Your-Own-Key (BYOK) Gemini/OpenAI translation and contextual explanation.
+
+See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
 
 ## Extensions
 
-| Extension | Directory | Planned Purpose | Status |
+| Extension | Directory | Purpose | Status |
 | --- | --- | --- | --- |
-| Bookmark Organizer | `apps/bookmark-organizer` | Manage work projects, company portals, and tech links on Chrome's New Tab | MVP Implemented |
+| Bookmark Organizer (Productivity Hub) | `apps/bookmark-organizer` | All-in-one New Tab bookmark workbench, offline dictionary, and BYOK AI translation (`v0.5.1`) | Active (`v0.5.1`) |
 | Element Remover | `apps/element-remover` | Select and remove designated elements from any web page | Skeleton |
 | Message Center | `apps/message-center` | Receive, store, and display notifications | Skeleton |
 
@@ -72,12 +79,10 @@ For every completed, verified, deliverable batch of changes in `apps/bookmark-or
 ## Current Status
 
 - [x] Monorepo workspace skeleton with 3 extension directories
-- [x] Manifest V3 baseline manifests
-- [x] Shared package workspace reservation
+- [x] Manifest V3 baseline manifests (Chrome & Firefox)
 - [x] Automated workspace structure verification
-- [x] Bookmark Organizer product specification
-- [x] Bookmark Organizer UI/UX design guidelines
-- [x] Bookmark Organizer MVP implementation & test suite
-- [ ] Bookmark Organizer structured file import (defining)
+- [x] Bookmark Organizer workbench, themes, drag-and-drop, and 3-state toolbar icon
+- [x] Local JSON, HTML, and direct browser bookmark import with flattening preview
+- [x] Offline EN-EN / JA-EN / EN-JA dictionary & BYOK AI translation/explanation
 - [ ] Element Remover selection and removal functionality
 - [ ] Message Center receiving and display functionality

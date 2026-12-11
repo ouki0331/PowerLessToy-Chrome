@@ -4,6 +4,8 @@
 
 export const STORAGE_KEY = "powerless_toy_bookmarks_v1";
 export const ACTIVE_CAT_KEY = "powerless_toy_active_category_v1";
+export const GROUP_LAYOUT_KEY = "powerless_toy_group_layout";
+export const DEFAULT_GROUP_LAYOUT = "grid";
 export const THEME_MODE_KEY = "powerless_toy_theme_mode";
 export const CACHED_GEO_KEY = "powerless_toy_cached_geo";
 export const DEFAULT_THEME_MODE = "system";

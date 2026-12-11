@@ -16,6 +16,7 @@ import {
   addLink,
   findGroupByNameInCategory,
   findDuplicateLink,
+  findDomainMatches,
   subscribeStorageChanges,
   getLinkMetricsMap,
   getGroupMetricsMap
@@ -43,25 +44,42 @@ const CONTEXT_MENU_ID = "dict-lookup-selection";
 const CONTEXT_MENU_TRANSLATE_ID = "dict-translate-selection";
 
 export const DEFAULT_ACTION_ICONS = {
-  16: "assets/icons/icon-16.png",
-  48: "assets/icons/icon-48.png",
-  128: "assets/icons/icon-128.png"
+  16: "/assets/icons/icon-16.png",
+  48: "/assets/icons/icon-48.png",
+  128: "/assets/icons/icon-128.png"
 };
 
 export const BOOKMARKED_ACTION_ICONS = {
-  16: "assets/icons/icon-bookmarked-16.png",
-  48: "assets/icons/icon-bookmarked-48.png",
-  128: "assets/icons/icon-bookmarked-128.png"
+  16: "/assets/icons/icon-bookmarked-16.png",
+  48: "/assets/icons/icon-bookmarked-48.png",
+  128: "/assets/icons/icon-bookmarked-128.png"
+};
+
+export const DOMAIN_ACTION_ICONS = {
+  16: "/assets/icons/icon-domain-16.png",
+  48: "/assets/icons/icon-domain-48.png",
+  128: "/assets/icons/icon-domain-128.png"
 };
 
 export const DEFAULT_ACTION_TITLE = "PowerLessToy Bookmark Organizer";
 
+async function setActionIconSafe(tabId, path) {
+  try {
+    await chrome.action.setIcon({ tabId, path });
+  } catch (err) {
+    console.warn("[Bookmark Organizer] setIcon failed:", err);
+  }
+}
+
 /**
- * Update the toolbar action icon and title for a given tab based on whether its URL is bookmarked.
+ * Update the toolbar action icon and title for a given tab based on 3 states:
+ * - exact: current normalized URL is saved (Emerald Green)
+ * - domain: same hostname is saved, current URL is not (Amber Gold)
+ * - none: neither URL nor domain is saved (Default Indigo)
  */
 export async function updateTabBookmarkIcon(tabId, knownTab = null) {
   if (typeof chrome === "undefined" || !chrome.action?.setIcon || typeof tabId !== "number" || tabId < 0) {
-    return { bookmarked: false };
+    return { state: "none", bookmarked: false };
   }
 
   let tab = knownTab;
@@ -70,18 +88,18 @@ export async function updateTabBookmarkIcon(tabId, knownTab = null) {
   }
 
   if (!tab?.url || isRestrictedUrl(tab.url) || isBookmarkOrganizerUrl(tab.url)) {
-    await chrome.action.setIcon({ tabId, path: DEFAULT_ACTION_ICONS }).catch(() => {});
+    await setActionIconSafe(tabId, DEFAULT_ACTION_ICONS);
     if (chrome.action?.setTitle) {
       await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE }).catch(() => {});
     }
-    return { bookmarked: false };
+    return { state: "none", bookmarked: false };
   }
 
   const data = await loadWorkbenchData();
   const match = findDuplicateLink(data, tab.url);
 
   if (match) {
-    await chrome.action.setIcon({ tabId, path: BOOKMARKED_ACTION_ICONS }).catch(() => {});
+    await setActionIconSafe(tabId, BOOKMARKED_ACTION_ICONS);
     const location = [match.categoryName, match.groupName].filter(Boolean).join(" › ");
     if (chrome.action?.setTitle) {
       await chrome.action
@@ -91,14 +109,28 @@ export async function updateTabBookmarkIcon(tabId, knownTab = null) {
         })
         .catch(() => {});
     }
-    return { bookmarked: true, match };
+    return { state: "exact", bookmarked: true, match };
   }
 
-  await chrome.action.setIcon({ tabId, path: DEFAULT_ACTION_ICONS }).catch(() => {});
+  const domainMatch = findDomainMatches(data, tab.url);
+  if (domainMatch) {
+    await setActionIconSafe(tabId, DOMAIN_ACTION_ICONS);
+    if (chrome.action?.setTitle) {
+      await chrome.action
+        .setTitle({
+          tabId,
+          title: `Domain saved (${domainMatch.count} on ${domainMatch.host}) · This page not saved`
+        })
+        .catch(() => {});
+    }
+    return { state: "domain", bookmarked: false, domainMatch };
+  }
+
+  await setActionIconSafe(tabId, DEFAULT_ACTION_ICONS);
   if (chrome.action?.setTitle) {
     await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE }).catch(() => {});
   }
-  return { bookmarked: false };
+  return { state: "none", bookmarked: false };
 }
 
 /**
@@ -197,6 +229,16 @@ if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
 subscribeStorageChanges(() => {
   refreshActiveTabBookmarkIcon().catch(() => {});
 });
+
+// Sync active tab icon immediately when the service worker wakes up or reloads.
+if (
+  typeof chrome !== "undefined" &&
+  chrome.runtime?.id &&
+  typeof chrome.tabs?.query === "function" &&
+  chrome.action?.setIcon
+) {
+  refreshActiveTabBookmarkIcon().catch(() => {});
+}
 
 /**
  * Check if a URL belongs to the Bookmark Organizer extension itself.

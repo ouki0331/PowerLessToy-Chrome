@@ -1,0 +1,107 @@
+# Changelog
+
+All notable changes to **PowerLessToy** (`apps/bookmark-organizer`) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.5.1] - 2026-12-11
+
+### Added
+- **Local Browser & HTML Bookmark Importer (100% Offline)**:
+  - Two-option import dialog: **JSON Backup** and **Import from Browser**.
+  - Direct read of the current browser's bookmarks via `chrome.bookmarks.getTree()` as well as local Netscape Bookmark HTML file import with browser-specific export hints.
+  - Four flattening strategies for deeply nested bookmark folders (`Breadcrumb`, `Flatten 2-Level`, `Single Group`, and `Auto-Group by Domain`) with live preview before import.
+- **Dynamic Category Tab Paging (`<` / `>`)**:
+  - Smooth horizontal tab scrolling with dynamic left/right paging arrows when category tabs overflow the viewport, mouse-wheel horizontal scroll, and automatic scroll-into-view for the active tab.
+- **Group Layout Switcher (`Grid` vs `Rows`)**:
+  - Toggle between multi-column masonry grid (`grid`) and full-width stacked rows (`rows`) so groups with uneven bookmark counts stay visually balanced.
+- **3-State Toolbar Action Icon**:
+  - Emerald Green icon when the exact current page URL is bookmarked.
+  - Amber Gold icon when the current domain is bookmarked (with match count in tooltip) while the exact page is not.
+  - Default Indigo icon when neither the page nor its domain is saved.
+- **Hover More Menu**:
+  - The top-right More Actions (`...`) dropdown now opens on mouse hover with a smooth close delay, while remaining keyboard-accessible.
+
+### Fixed
+- Fixed Chrome MV3 Service Worker `chrome.action.setIcon()` failing silently due to relative icon paths without a leading `/` (switched all toolbar icon maps to root-relative `/assets/icons/...` paths and added immediate active-tab icon sync on service worker wake).
+
+---
+
+## [0.5.0] - 2026-12-11
+
+### Added
+- **Offline EN → JA Reverse Dictionary**:
+  - Indexed JMdict English glosses (`en:` keys) in IndexedDB so looking up English words offline returns Japanese translations alongside EN-EN definitions.
+- **Model Tier Filtering & Split AI Configuration**:
+  - Separate model selectors for **AI Dictionary Explanation** (`aiModel`) and **AI Quick Translation** (`translateModel`), with tier filtering (`All`, `Free Tier`, `Paid / Pro`).
+  - Inline model dropdown selectors directly inside the Translation and Dictionary Explanation popovers for quick switching without opening Settings.
+- **Gemini Model Auto-Detection & Quick AI Translation**:
+  - Automatic available-model discovery via the Gemini API (`gemini-2.5-flash` default) with one-click translation from the text-selection tooltip and right-click context menu.
+- **Dictionary v2 Selection Popover & Quick Lookup**:
+  - Shadow DOM floating selection tooltip with one-click **Look up** and **Translate** actions, inline result popover, and `Alt+Shift+D` quick-lookup shortcut (each independently toggleable in Settings).
+  - Improved lemmatization/prefix lookup and live dictionary pack installation progress.
+- **7 Pastel & Botanical Light Theme Presets**:
+  - Added `Dreamy Mist`, `Sky Porcelain`, `Sakura Milk`, `Wisteria Bento`, `Matcha Washi`, `Caramel Latte`, and `Sage Bento` presets with full EN/JA localization.
+- **Workflow & Drag-and-Drop Enhancements**:
+  - `Ctrl+Shift+K` / `Cmd+Shift+K` reuses an existing Bookmark Organizer tab instead of opening duplicates.
+  - Quick Capture workspace tab selector + searchable Group combobox with automatic creation of new groups (removed 15-group display cap).
+  - Drag-and-drop bookmarks between groups and across category tabs (in Manage Mode or via `Shift+Drag`), with automatic cleanup of empty source groups during drag moves.
+
+---
+
+## [0.4.0] - 2026-11-11
+
+### Added
+- **Offline Multi-Language Dictionary Engine**:
+  - Local IndexedDB dictionary storage (`v2`) supporting verified official packs (EN-EN and JA-EN JMdict) with zero runtime network dependency.
+- **BYOK AI Context Explanation**:
+  - Bring-Your-Own-Key (OpenAI / Gemini) contextual word explanations with local response caching.
+- **Group Combobox Improvements**:
+  - Searchable group picker in Quick Capture with recent-usage sorting.
+
+### Fixed
+- Hardened dictionary database migration, chunked pack installation, and source verification.
+- Stabilized in-page overlay injection after MV3 Service Worker restarts.
+
+---
+
+## [0.3.1] - 2026-11-10
+
+### Added
+- In-page command palette overlay (`Ctrl+Shift+K` / `Cmd+Shift+K`) injected on demand via `activeTab` + `scripting`.
+- Unified single-stream search across bookmarks and dictionary entries.
+
+### Fixed
+- Fixed MV3 Service Worker ES module registration, New Tab priority routing, and cross-tab language synchronization.
+
+---
+
+## [0.3.0] - 2026-11-09
+
+### Added
+- Global Spotlight search palette (`Ctrl/Cmd+K` or `/`) with keyboard navigation.
+- Quick Capture modal for saving the active browser tab into any category/group.
+- Header action consolidation into the More Actions dropdown menu.
+- Selective JSON export by category/group.
+
+---
+
+## [0.2.0] - 2026-11-06
+
+### Added
+- Environment badge filter cycling (`ALL → LOCAL → DEV → TEST → PROD`) via `E` shortcut or toolbar pill.
+- Private bookmark visibility toggle and category-scoped Pinned Shelf.
+- Expanded 50px bookmark row hit targets with isolated action buttons.
+- Keyless Wikimedia Commons Background Gallery with local image upload (isolated IndexedDB store), opacity/scrim controls, and floating dock.
+- Group sorting, drag-reordering, usage metrics, and NOAA solar sunrise/sunset automatic theme switching.
+- Firefox Desktop Manifest V3 support alongside Chrome.
+
+---
+
+## [0.1.0] - 2026-10-18
+
+### Added
+- Initial monorepo scaffold and Bookmark Organizer MVP.
+- New Tab Workbench with Category → Group → Link hierarchy, IndexedDB storage with optimistic concurrency control (`revision`), safe append/merge JSON import/export with pre-import snapshots and undo, expandable link details, and EN/JA bilingual UI.

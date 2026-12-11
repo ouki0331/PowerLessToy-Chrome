@@ -48,9 +48,31 @@ const translations = {
     openNewTabHint: "Click to open in current tab. Ctrl/Cmd+Click to open in new tab.",
 
     // Import, Export & Safety
-    importBtn: "Import JSON",
+    importBtn: "Import Bookmarks",
     exportBtn: "Export Backup",
-    importModalTitle: "Import Bookmarks (JSON)",
+    importModalTitle: "Import Bookmarks",
+    importSourceTitle: "Import Bookmarks",
+    importSourceLead: "Choose how you want to import your bookmarks:",
+    importSourceJsonTitle: "Import JSON Backup",
+    importSourceJsonDesc: "PowerLessToy JSON backup file",
+    importSourceBrowserTitle: "Import from Browser",
+    importSourceBrowserDesc: "Import bookmarks from current or another browser",
+    importBrowserBackBtn: "← Back",
+    importBrowserSelectTitle: "Select a browser to import from:",
+    importCurrentBrowserBadge: "Current Browser · Direct",
+    importDirectDesc: "Reads bookmarks directly from this browser — no file export needed.",
+    importDirectBtn: "Import Directly",
+    importSelectHtmlBtn: "Select HTML File",
+    importCrossBrowserSandboxNote: "Cross-browser import uses an exported HTML file due to browser security sandbox.",
+    importOtherBrowserName: "Other Browser (HTML File)",
+    importExportHintSafari: "Safari: File → Export → Bookmarks...",
+    importExportHintEdge: "Edge: Favorites (Ctrl+Shift+O) → ⋯ → Export favorites",
+    importExportHintFirefox: "Firefox: Bookmarks → Manage Bookmarks → Import and Backup → Export HTML",
+    importExportHintChrome: "Chrome: Bookmarks → Bookmark Manager → ⋮ → Export bookmarks",
+    importExportHintOther: "Export your bookmarks as a Netscape HTML file from your browser's bookmark manager.",
+    importDirectApiUnavailableError: "Direct browser bookmark access is unavailable in this environment. Please export an HTML file instead.",
+    importDirectNoBookmarksError: "No valid bookmarks were found in this browser.",
+    importDirectBookmarksTitle: (name) => `${name} Bookmarks`,
     importPreviewTitle: "Import Preview & Verification",
     selectJsonFile: "Select a JSON backup file to import:",
     importFileStats: (fileName, cats, grps, lnks) =>
@@ -79,6 +101,29 @@ const translations = {
       "Some imported items were edited or new items were added inside them. Automatic undo was blocked to prevent data loss or orphan records. You may restore the pre-import snapshot instead (which will discard changes made after the import).",
     restoreSnapshotConfirmBtn: "Restore Pre-Import Snapshot",
     previewStaleNotice: "Bookmarks changed in another tab while previewing. The preview has been refreshed with the latest data.",
+
+    // Local Browser HTML Bookmark Import
+    htmlImportTitle: "Import Browser Bookmarks",
+    htmlImportLocalNotice: "100% local & offline parsing — your bookmarks never leave your browser.",
+    htmlImportNoLinksError: "No valid bookmarks were found in the selected HTML file.",
+    htmlImportStrategyLabel: "Folder Organization Strategy",
+    htmlStrategyBreadcrumb: "Path Breadcrumb (Preserve all nested folders)",
+    htmlStrategyFlatten2: "Flatten to 2 Levels (Merge deep subfolders)",
+    htmlStrategySingleLeaf: "Single Tab · By Leaf Folder",
+    htmlStrategySingleDomain: "Single Tab · By Website Domain",
+    htmlTargetTabLabel: "Target Tab Name",
+    htmlStripWrappersLabel: "Strip browser wrapper folders (Bookmarks Bar, Other Bookmarks, etc.)",
+    htmlAutoDetectBadgeLabel: "Auto-detect environment badges (Local / Dev / Test / Prod)",
+    htmlUseLeafBadgeLabel: "Use deepest subfolder as badge",
+    htmlSelectAllBtn: "Select All",
+    htmlDeselectAllBtn: "Deselect All",
+    htmlImportStatsSummary: (cats, grps, lnks, maxDepth) =>
+      `${cats} Tab(s) · ${grps} Group(s) · ${lnks} Link(s) (Max depth: ${maxDepth})`,
+    htmlImportSkippedNote: (dups, invalid) =>
+      `Skipped ${dups} duplicate(s) and ${invalid} invalid/non-web URL(s).`,
+    htmlImportSelectAtLeastOne: "Please select at least one group to import.",
+    htmlImportConfirmBtn: "Import Selected",
+    htmlImportPreviewMore: (n) => `+${n} more`,
 
     // Link Details & Visual Enhancements (VIEW-LINK-001)
     expandDetails: "View Details",
@@ -187,6 +232,13 @@ const translations = {
     dragHandleAria: (name) => `Drag to reorder group "${name}". Press Alt+Up or Alt+Down to move.`,
     groupMoved: (name, from, to) => `Moved group "${name}" from position ${from} to ${to}.`,
 
+    // Category Tab Paging & Group Layout Switcher
+    prevTabsAria: "Previous tabs",
+    nextTabsAria: "Next tabs",
+    groupLayoutAria: "Group layout",
+    layoutGridTitle: "Card Grid View",
+    layoutRowsTitle: "Full-Width Row View",
+
     // Global Pinned Shelf (BMK-PIN-001)
     pinnedShelfTitle: "Pinned Bookmarks",
     pinnedEmptyHint: "No pinned bookmarks yet. Hover any link or use Manage Content to pin key links here.",
@@ -239,7 +291,7 @@ const translations = {
     // UI Action Consolidation (UI-ACTION-001)
     moreActionsBtn: "More Actions",
     moreManageBookmarks: "Manage Bookmarks",
-    moreImportJson: "Import Bookmarks (JSON)",
+    moreImportJson: "Import Bookmarks (JSON / HTML)",
     moreExportBookmarks: "Export Bookmarks",
     moreShortcuts: "Extension Shortcuts",
     moreLanguage: "Language: EN / JA",
@@ -272,7 +324,7 @@ const translations = {
     cmdTogglePrivateTitle: "Toggle Private Bookmarks",
     cmdTogglePrivateDesc: "Show or hide private/hidden items",
     cmdImportTitle: "Import Bookmarks",
-    cmdImportDesc: "Import from JSON backup file",
+    cmdImportDesc: "Import from JSON or browser HTML file",
     cmdExportTitle: "Export Bookmarks",
     cmdExportDesc: "Export selected tabs to JSON or HTML",
     captureRestrictedTitle: "Capture Unavailable",
@@ -422,9 +474,31 @@ const translations = {
     openNewTabHint: "クリックで現在のタブで開きます。Ctrl/Cmd+クリックで新しいタブで開きます。",
 
     // Import, Export & Safety
-    importBtn: "JSONインポート",
+    importBtn: "ブックマークをインポート",
     exportBtn: "バックアップ書き出し",
-    importModalTitle: "ブックマークのインポート (JSON)",
+    importModalTitle: "ブックマークをインポート",
+    importSourceTitle: "ブックマークをインポート",
+    importSourceLead: "ブックマークのインポート方法を選択してください:",
+    importSourceJsonTitle: "JSON バックアップをインポート",
+    importSourceJsonDesc: "PowerLessToy JSON バックアップファイル",
+    importSourceBrowserTitle: "ブラウザからインポート",
+    importSourceBrowserDesc: "現在のブラウザまたは他のブラウザからインポート",
+    importBrowserBackBtn: "← 戻る",
+    importBrowserSelectTitle: "インポート元のブラウザを選択:",
+    importCurrentBrowserBadge: "現在のブラウザ · 直接読込",
+    importDirectDesc: "このブラウザからブックマークを直接読み込みます（ファイル書き出し不要）。",
+    importDirectBtn: "直接インポート",
+    importSelectHtmlBtn: "HTML ファイルを選択",
+    importCrossBrowserSandboxNote: "他のブラウザからのインポートは、ブラウザのセキュリティ制約により書き出した HTML ファイルを使用します。",
+    importOtherBrowserName: "その他のブラウザ（HTML ファイル）",
+    importExportHintSafari: "Safari: ファイル → 書き出す → ブックマーク...",
+    importExportHintEdge: "Edge: お気に入り (Ctrl+Shift+O) → ⋯ → お気に入りをエクスポート",
+    importExportHintFirefox: "Firefox: ブックマーク → ブックマークを管理 → インポートとバックアップ → HTML としてエクスポート",
+    importExportHintChrome: "Chrome: ブックマーク → ブックマーク マネージャ → ⋮ → ブックマークをエクスポート",
+    importExportHintOther: "ブラウザのブックマークマネージャから Netscape HTML ファイルとして書き出してください。",
+    importDirectApiUnavailableError: "この環境ではブラウザのブックマーク API に直接アクセスできません。HTML ファイルからインポートしてください。",
+    importDirectNoBookmarksError: "このブラウザ内に有効なブックマークが見つかりませんでした。",
+    importDirectBookmarksTitle: (name) => `${name} ブックマーク`,
     importPreviewTitle: "インポートプレビューと確認",
     selectJsonFile: "インポートするJSONバックアップファイルを選択してください:",
     importFileStats: (fileName, cats, grps, lnks) =>
@@ -453,6 +527,29 @@ const translations = {
       "インポートされた項目が編集されたか、その中に新しい項目が追加されています。データ消失や孤立リンクを防ぐため自動削除を停止しました。インポート前のスナップショットから復元することも可能です（インポート後の変更は破棄されます）。",
     restoreSnapshotConfirmBtn: "インポート前のスナップショットを復元",
     previewStaleNotice: "プレビュー中に別のタブでデータが変更されたため、最新データでプレビューを更新しました。",
+
+    // Local Browser HTML Bookmark Import
+    htmlImportTitle: "ブラウザブックマークをインポート",
+    htmlImportLocalNotice: "100% ローカル処理 — ブックマークデータが外部に送信されることはありません。",
+    htmlImportNoLinksError: "選択された HTML ファイル内に有効なブックマークが見つかりませんでした。",
+    htmlImportStrategyLabel: "フォルダ整理方式",
+    htmlStrategyBreadcrumb: "パスパンくずリスト（すべての階層を保持）",
+    htmlStrategyFlatten2: "2階層にフラット化（深いサブフォルダを統合）",
+    htmlStrategySingleLeaf: "単一タブ · 最下層フォルダ別",
+    htmlStrategySingleDomain: "単一タブ · ドメイン別",
+    htmlTargetTabLabel: "インポート先タブ名",
+    htmlStripWrappersLabel: "ブラウザのルートフォルダを除外（ブックマーク バー、その他のブックマークなど）",
+    htmlAutoDetectBadgeLabel: "環境バッジを自動検出（Local / Dev / Test / Prod）",
+    htmlUseLeafBadgeLabel: "最下層のサブフォルダ名をバッジに設定",
+    htmlSelectAllBtn: "すべて選択",
+    htmlDeselectAllBtn: "すべて解除",
+    htmlImportStatsSummary: (cats, grps, lnks, maxDepth) =>
+      `${cats} タブ · ${grps} グループ · ${lnks} リンク（最大階層: ${maxDepth}）`,
+    htmlImportSkippedNote: (dups, invalid) =>
+      `重複 ${dups} 件・無効/非Web URL ${invalid} 件を除外しました。`,
+    htmlImportSelectAtLeastOne: "インポートするグループを少なくとも1つ選択してください。",
+    htmlImportConfirmBtn: "選択した項目をインポート",
+    htmlImportPreviewMore: (n) => `ほか ${n} 件`,
 
     // Link Details & Visual Enhancements (VIEW-LINK-001)
     expandDetails: "詳細を見る",
@@ -561,6 +658,13 @@ const translations = {
     dragHandleAria: (name) => `「${name}」の順序を変更。Alt+上下矢印キーで移動。`,
     groupMoved: (name, from, to) => `グループ「${name}」を ${from} 番目から ${to} 番目に移動しました。`,
 
+    // Category Tab Paging & Group Layout Switcher
+    prevTabsAria: "前のタブへ",
+    nextTabsAria: "次のタブへ",
+    groupLayoutAria: "グループ表示形式",
+    layoutGridTitle: "カードグリッド表示",
+    layoutRowsTitle: "1行1グループ表示",
+
     // Global Pinned Shelf (BMK-PIN-001)
     pinnedShelfTitle: "ピン留めブックマーク",
     pinnedEmptyHint: "ピン留めされたリンクはありません。リンクにホバーするか管理モードから固定できます。",
@@ -613,7 +717,7 @@ const translations = {
     // UI Action Consolidation (UI-ACTION-001)
     moreActionsBtn: "その他の操作",
     moreManageBookmarks: "ブックマークの管理",
-    moreImportJson: "ブックマークのインポート (JSON)",
+    moreImportJson: "ブックマークをインポート (JSON / HTML)",
     moreExportBookmarks: "ブックマークのエクスポート",
     moreShortcuts: "拡張機能のショートカット",
     moreLanguage: "言語: EN / JA",
@@ -646,7 +750,7 @@ const translations = {
     cmdTogglePrivateTitle: "非表示ブックマークの切り替え",
     cmdTogglePrivateDesc: "非表示アイテムのロック/ロック解除を切り替え",
     cmdImportTitle: "ブックマークのインポート",
-    cmdImportDesc: "JSON バックアップファイルからインポート",
+    cmdImportDesc: "JSON またはブラウザ HTML ファイルからインポート",
     cmdExportTitle: "ブックマークのエクスポート",
     cmdExportDesc: "選択したタブを JSON または HTML でエクスポート",
     captureRestrictedTitle: "保存できません",

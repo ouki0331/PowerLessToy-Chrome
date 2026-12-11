@@ -6,8 +6,10 @@ import {
   loadWorkbenchData,
   addGroup,
   addLink,
+  rawRead,
   _resetMemoryStore
 } from "../src/newtab/storage.js";
+import { GROUP_LAYOUT_KEY } from "../src/newtab/constants.js";
 
 // Lightweight DOM mock for testing app.js Goal 1 & Goal 4 interactions
 const elementsById = new Map();
@@ -247,11 +249,15 @@ function setupAppDomContainers() {
   elementsById.clear();
   for (const id of [
     "categoryTabs",
+    "categoryScrollLeftBtn",
+    "categoryScrollRightBtn",
     "addCategoryBtn",
     "activeCatTitle",
     "catStatsLabel",
     "catAdminButtons",
     "deleteCatBtn",
+    "layoutGridBtn",
+    "layoutRowsBtn",
     "groupGrid",
     "categoryEmptyState",
     "envFilterEmptyState",
@@ -283,6 +289,8 @@ const {
   openEditLinkModal,
   parseSearchHash,
   clearLinkDragState,
+  computeTabScrollOverflow,
+  setGroupLayout,
   initWorkbench
 } = await import("../src/newtab/app.js");
 
@@ -699,6 +707,99 @@ describe("Bookmark Organizer - DOM Interactions & Sanitization", () => {
       assert.equal(state.data.groups.some((g) => g.id === gA.id), true, "Source Group A must NOT be deleted when a hidden bookmark remains");
       assert.equal(state.data.links.find((l) => l.id === visibleLink.id).groupId, gB.id);
       assert.equal(state.data.links.find((l) => l.id === hiddenLink.id).groupId, gA.id);
+    });
+  });
+
+  describe("Category Tab Paging Arrows & Group Layout Switcher", () => {
+    beforeEach(() => {
+      _resetMemoryStore();
+      setupAppDomContainers();
+    });
+
+    it("computeTabScrollOverflow detects start, middle, end, no-overflow states, and pageStep", () => {
+      // No overflow
+      assert.deepEqual(computeTabScrollOverflow(0, 600, 500), {
+        canScrollLeft: false,
+        canScrollRight: false,
+        pageStep: 480
+      });
+      assert.deepEqual(computeTabScrollOverflow(0, 600, 602), {
+        canScrollLeft: false,
+        canScrollRight: false,
+        pageStep: 480
+      });
+
+      // Overflow at start
+      assert.deepEqual(computeTabScrollOverflow(0, 400, 1000), {
+        canScrollLeft: false,
+        canScrollRight: true,
+        pageStep: 320
+      });
+
+      // Overflow in middle
+      assert.deepEqual(computeTabScrollOverflow(250, 400, 1000), {
+        canScrollLeft: true,
+        canScrollRight: true,
+        pageStep: 320
+      });
+
+      // Overflow at end (within default tolerance 2)
+      assert.deepEqual(computeTabScrollOverflow(599, 400, 1000), {
+        canScrollLeft: true,
+        canScrollRight: false,
+        pageStep: 320
+      });
+
+      // Narrow container clamps pageStep to minimum 160
+      assert.deepEqual(computeTabScrollOverflow(10, 120, 500), {
+        canScrollLeft: true,
+        canScrollRight: true,
+        pageStep: 160
+      });
+    });
+
+    it("setGroupLayout toggles .layout-rows on #groupGrid, updates aria-pressed, and persists choice", async () => {
+      await setGroupLayout("rows");
+      assert.equal(state.groupLayout, "rows");
+      assert.equal(elements.groupGrid.classList.contains("layout-rows"), true);
+      assert.equal(elements.layoutGridBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(elements.layoutRowsBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(await rawRead(GROUP_LAYOUT_KEY), "rows");
+
+      await setGroupLayout("grid");
+      assert.equal(state.groupLayout, "grid");
+      assert.equal(elements.groupGrid.classList.contains("layout-rows"), false);
+      assert.equal(elements.layoutGridBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(elements.layoutRowsBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(await rawRead(GROUP_LAYOUT_KEY), "grid");
+
+      // Invalid layout value safely falls back to "grid"
+      await setGroupLayout("rows");
+      await setGroupLayout("unknown-mode");
+      assert.equal(state.groupLayout, "grid");
+      assert.equal(elements.groupGrid.classList.contains("layout-rows"), false);
+      assert.equal(await rawRead(GROUP_LAYOUT_KEY), "grid");
+    });
+
+    it("renderCategoryTabs updates left/right paging arrow visibility from tab overflow", async () => {
+      const data = await loadWorkbenchData();
+      state.data = data;
+
+      // No overflow
+      elements.categoryTabs.scrollLeft = 0;
+      elements.categoryTabs.clientWidth = 500;
+      elements.categoryTabs.scrollWidth = 500;
+      renderCategoryTabs();
+      assert.equal(elements.categoryScrollLeftBtn.style.display, "none");
+      assert.equal(elements.categoryScrollRightBtn.style.display, "none");
+
+      // Overflow in middle
+      elements.categoryTabs.scrollLeft = 100;
+      elements.categoryTabs.clientWidth = 400;
+      elements.categoryTabs.scrollWidth = 900;
+      renderCategoryTabs();
+      assert.equal(elements.categoryScrollLeftBtn.style.display, "inline-flex");
+      assert.equal(elements.categoryScrollRightBtn.style.display, "inline-flex");
     });
   });
 });

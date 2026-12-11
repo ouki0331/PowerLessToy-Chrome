@@ -34,7 +34,9 @@ import {
   recordGroupClick,
   getGroupMetricsMap,
   recordLinkClick,
-  getLinkMetricsMap
+  getLinkMetricsMap,
+  rawRead,
+  rawWrite
 } from "./storage.js";
 
 import {
@@ -52,6 +54,15 @@ import {
 } from "./import-export.js";
 
 import {
+  isNetscapeBookmarkHtml,
+  parseNetscapeBookmarkHtml,
+  convertBookmarkTreeNodes,
+  detectCurrentBrowser,
+  flattenHtmlBookmarks,
+  buildImportJsonFromFlattened
+} from "./html-import.js";
+
+import {
   initTheme,
   setThemeMode,
   getThemeMode,
@@ -63,7 +74,7 @@ import {
 } from "./theme.js";
 
 import { handleCategoryKeydown, handleModalKeydown } from "./keyboard.js";
-import { DEFAULT_BADGES } from "./constants.js";
+import { DEFAULT_BADGES, GROUP_LAYOUT_KEY, DEFAULT_GROUP_LAYOUT } from "./constants.js";
 import { t, getLanguage, setLanguage } from "./i18n.js";
 import { SVG_ICONS, renderSvgIcon } from "./icons.js";
 import {
@@ -125,6 +136,7 @@ let state = {
   searchTriggerElement: null,
   envFilter: "ALL",
   showHiddenBookmarks: false,
+  groupLayout: DEFAULT_GROUP_LAYOUT,
   get activeCategoryId() {
     return this.data?.activeCategoryId || null;
   },
@@ -141,6 +153,9 @@ const elements = {
   get brandTitle() { return el("appBrandTitle"); },
   get tagline() { return el("appTagline"); },
   get categoryTabs() { return el("categoryTabs"); },
+  get categoryTabsScroller() { return el("categoryTabsScroller"); },
+  get categoryScrollLeftBtn() { return el("categoryScrollLeftBtn"); },
+  get categoryScrollRightBtn() { return el("categoryScrollRightBtn"); },
   get addCategoryBtn() { return el("addCategoryBtn"); },
   get activeCatTitle() { return el("activeCatTitle"); },
   get catStatsLabel() { return el("catStatsLabel"); },
@@ -249,6 +264,7 @@ const elements = {
   get exportBackupBtn() { return el("exportBackupBtn"); },
   get exportBtnText() { return el("exportBtnText"); },
   get importFileInput() { return el("importFileInput"); },
+  get importHtmlFileInput() { return el("importHtmlFileInput"); },
   get undoBanner() { return el("undoBanner"); },
   get undoBannerText() { return el("undoBannerText"); },
   get undoImportBtn() { return el("undoImportBtn"); },
@@ -279,6 +295,9 @@ const elements = {
   get sortMostUsedBtn() { return el("sortMostUsedBtn"); },
   get sortRecentlyUsedBtn() { return el("sortRecentlyUsedBtn"); },
   get sortCreatedBtn() { return el("sortCreatedBtn"); },
+  get catLayoutControls() { return el("catLayoutControls"); },
+  get layoutGridBtn() { return el("layoutGridBtn"); },
+  get layoutRowsBtn() { return el("layoutRowsBtn"); },
   get a11yAnnouncer() { return el("a11yAnnouncer"); },
   get mainContent() { return el("mainContent"); },
 
@@ -345,6 +364,21 @@ async function bootstrapApp() {
     }
   }
   await initTheme();
+  let savedGroupLayout = null;
+  try {
+    const rawLayout = await rawRead(GROUP_LAYOUT_KEY);
+    if (rawLayout === "grid" || rawLayout === "rows") {
+      savedGroupLayout = rawLayout;
+    }
+  } catch {}
+  if (!savedGroupLayout && typeof localStorage !== "undefined") {
+    try {
+      const lsLayout = localStorage.getItem(GROUP_LAYOUT_KEY);
+      if (lsLayout === "rows" || lsLayout === '"rows"') savedGroupLayout = "rows";
+      else if (lsLayout === "grid" || lsLayout === '"grid"') savedGroupLayout = "grid";
+    } catch {}
+  }
+  await setGroupLayout(savedGroupLayout === "rows" ? "rows" : DEFAULT_GROUP_LAYOUT, { persist: false });
   updateI18nLabels();
   updateThemeButtonUI();
   onThemeChange(() => updateThemeButtonUI());
@@ -362,7 +396,7 @@ async function bootstrapApp() {
     } else if (window.location.hash === "#export") {
       setTimeout(() => openExportModal(), 100);
     } else if (window.location.hash === "#import") {
-      setTimeout(() => elements.importFileInput?.click(), 100);
+      setTimeout(() => openImportSourceModal(), 100);
     }
   }
 
@@ -455,6 +489,10 @@ function initStaticIcons() {
   renderSvgIcon(elements.sortMostUsedBtn?.querySelector(".icon-slot"), SVG_ICONS.sortMostUsed);
   renderSvgIcon(elements.sortRecentlyUsedBtn?.querySelector(".icon-slot"), SVG_ICONS.sortRecentlyUsed);
   renderSvgIcon(elements.sortCreatedBtn?.querySelector(".icon-slot"), SVG_ICONS.sortCreatedAt);
+  renderSvgIcon(elements.categoryScrollLeftBtn?.querySelector(".icon-slot"), SVG_ICONS.chevronLeft);
+  renderSvgIcon(elements.categoryScrollRightBtn?.querySelector(".icon-slot"), SVG_ICONS.chevronRight);
+  renderSvgIcon(elements.layoutGridBtn?.querySelector(".icon-slot"), SVG_ICONS.layoutGrid);
+  renderSvgIcon(elements.layoutRowsBtn?.querySelector(".icon-slot"), SVG_ICONS.layoutRows);
 
   if (elements.pinnedShelfIcon) renderSvgIcon(elements.pinnedShelfIcon, FEATURE_ICONS.pinFilled);
   if (elements.searchBtnIcon) renderSvgIcon(elements.searchBtnIcon, FEATURE_ICONS.search);
@@ -543,6 +581,25 @@ function updateI18nLabels() {
     elements.sortCreatedBtn.title = t("sortCreatedAt");
     elements.sortCreatedBtn.setAttribute("aria-label", t("sortCreatedAt"));
   }
+  if (elements.categoryScrollLeftBtn) {
+    elements.categoryScrollLeftBtn.title = t("prevTabsAria");
+    elements.categoryScrollLeftBtn.setAttribute("aria-label", t("prevTabsAria"));
+  }
+  if (elements.categoryScrollRightBtn) {
+    elements.categoryScrollRightBtn.title = t("nextTabsAria");
+    elements.categoryScrollRightBtn.setAttribute("aria-label", t("nextTabsAria"));
+  }
+  if (elements.catLayoutControls) {
+    elements.catLayoutControls.setAttribute("aria-label", t("groupLayoutAria"));
+  }
+  if (elements.layoutGridBtn) {
+    elements.layoutGridBtn.title = t("layoutGridTitle");
+    elements.layoutGridBtn.setAttribute("aria-label", t("layoutGridTitle"));
+  }
+  if (elements.layoutRowsBtn) {
+    elements.layoutRowsBtn.title = t("layoutRowsTitle");
+    elements.layoutRowsBtn.setAttribute("aria-label", t("layoutRowsTitle"));
+  }
   updateThemeButtonUI();
   updateBackgroundUI(elements);
   updateEnvFilterUI();
@@ -600,8 +657,18 @@ function setupStorageSubscription() {
 }
 
 function setupEventListeners() {
-  // More Actions Menu (UI-ACTION-001)
+  // More Actions Menu (UI-ACTION-001) — opens on hover with gentle close delay, also supports click/keyboard
+  let moreMenuHoverCloseTimer = null;
+
+  function cancelMoreMenuCloseTimer() {
+    if (moreMenuHoverCloseTimer) {
+      clearTimeout(moreMenuHoverCloseTimer);
+      moreMenuHoverCloseTimer = null;
+    }
+  }
+
   function closeMoreMenu() {
+    cancelMoreMenuCloseTimer();
     if (elements.moreMenuDropdown) {
       elements.moreMenuDropdown.style.display = "none";
       elements.moreMenuBtn?.setAttribute("aria-expanded", "false");
@@ -609,11 +676,24 @@ function setupEventListeners() {
   }
 
   function openMoreMenu() {
+    cancelMoreMenuCloseTimer();
     if (elements.moreMenuDropdown) {
       elements.moreMenuDropdown.style.display = "block";
       elements.moreMenuBtn?.setAttribute("aria-expanded", "true");
     }
   }
+
+  elements.moreMenuWrapper?.addEventListener("mouseenter", () => {
+    openMoreMenu();
+  });
+
+  elements.moreMenuWrapper?.addEventListener("mouseleave", () => {
+    cancelMoreMenuCloseTimer();
+    moreMenuHoverCloseTimer = setTimeout(() => {
+      moreMenuHoverCloseTimer = null;
+      closeMoreMenu();
+    }, 180);
+  });
 
   elements.moreMenuBtn?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -901,15 +981,21 @@ function setupEventListeners() {
     handleExportBackup();
   });
 
-  // Import JSON Button
+  // Import Bookmarks Button
   elements.importJsonBtn?.addEventListener("click", () => {
     closeMoreMenu();
-    elements.importFileInput.value = "";
-    elements.importFileInput.click();
+    openImportSourceModal();
   });
 
-  // Import File Input change
+  // Import JSON File Input change
   elements.importFileInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await handleImportFile(file);
+  });
+
+  // Import HTML File Input change (Cross-browser HTML file)
+  elements.importHtmlFileInput?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     await handleImportFile(file);
@@ -964,6 +1050,63 @@ function setupEventListeners() {
     }
   });
 
+  // Category Tab Paging Arrows & Wheel Scroll
+  elements.categoryScrollLeftBtn?.addEventListener("click", () => {
+    const tabs = elements.categoryTabs;
+    if (!tabs) return;
+    const { pageStep } = computeTabScrollOverflow(
+      tabs.scrollLeft || 0,
+      tabs.clientWidth || 0,
+      tabs.scrollWidth || 0
+    );
+    if (typeof tabs.scrollBy === "function") {
+      tabs.scrollBy({ left: -pageStep, behavior: "smooth" });
+    } else {
+      tabs.scrollLeft = Math.max(0, (tabs.scrollLeft || 0) - pageStep);
+      updateCategoryScrollButtons();
+    }
+  });
+
+  elements.categoryScrollRightBtn?.addEventListener("click", () => {
+    const tabs = elements.categoryTabs;
+    if (!tabs) return;
+    const { pageStep } = computeTabScrollOverflow(
+      tabs.scrollLeft || 0,
+      tabs.clientWidth || 0,
+      tabs.scrollWidth || 0
+    );
+    if (typeof tabs.scrollBy === "function") {
+      tabs.scrollBy({ left: pageStep, behavior: "smooth" });
+    } else {
+      tabs.scrollLeft = (tabs.scrollLeft || 0) + pageStep;
+      updateCategoryScrollButtons();
+    }
+  });
+
+  elements.categoryTabs?.addEventListener("scroll", () => {
+    updateCategoryScrollButtons();
+  });
+
+  elements.categoryTabs?.addEventListener("wheel", (e) => {
+    const tabs = elements.categoryTabs;
+    if (!tabs) return;
+    if ((tabs.scrollWidth || 0) > (tabs.clientWidth || 0) && Math.abs(e.deltaY || 0) > Math.abs(e.deltaX || 0)) {
+      e.preventDefault();
+      tabs.scrollLeft = (tabs.scrollLeft || 0) + e.deltaY;
+    }
+  }, { passive: false });
+
+  if (typeof ResizeObserver === "function" && elements.categoryTabs) {
+    const tabsResizeObserver = new ResizeObserver(() => {
+      updateCategoryScrollButtons();
+    });
+    tabsResizeObserver.observe(elements.categoryTabs);
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", updateCategoryScrollButtons);
+  }
+
   // Category Group Sort Controls
   renderSvgIcon(elements.sortMostUsedBtn?.querySelector(".icon-slot"), SVG_ICONS.sortMostUsed);
   renderSvgIcon(elements.sortRecentlyUsedBtn?.querySelector(".icon-slot"), SVG_ICONS.sortRecentlyUsed);
@@ -972,6 +1115,12 @@ function setupEventListeners() {
   elements.sortMostUsedBtn?.addEventListener("click", () => handleSortToggle("most_used"));
   elements.sortRecentlyUsedBtn?.addEventListener("click", () => handleSortToggle("recently_used"));
   elements.sortCreatedBtn?.addEventListener("click", () => handleSortToggle("created_at"));
+
+  // Category Group Layout Controls (Grid vs Full-Width Rows)
+  renderSvgIcon(elements.layoutGridBtn?.querySelector(".icon-slot"), SVG_ICONS.layoutGrid);
+  renderSvgIcon(elements.layoutRowsBtn?.querySelector(".icon-slot"), SVG_ICONS.layoutRows);
+  elements.layoutGridBtn?.addEventListener("click", () => setGroupLayout("grid"));
+  elements.layoutRowsBtn?.addEventListener("click", () => setGroupLayout("rows"));
 
   // Environment Filter Cycling Button & Reset (BMK-ENV-001)
   elements.envFilterBtn?.addEventListener("click", () => {
@@ -1061,7 +1210,7 @@ function setupEventListeners() {
       } else if (hash === "#export") {
         openExportModal();
       } else if (hash === "#import") {
-        elements.importFileInput?.click();
+        openImportSourceModal();
       }
     });
   }
@@ -1142,6 +1291,66 @@ async function handleSortToggle(mode) {
   const nextMode = currentMode === mode ? "manual" : mode;
   setCategorySortMode(activeCat.id, nextMode);
   await renderGroups();
+}
+
+function computeTabScrollOverflow(scrollLeft, clientWidth, scrollWidth, tolerance = 2) {
+  const left = Math.max(0, Number(scrollLeft) || 0);
+  const client = Math.max(0, Number(clientWidth) || 0);
+  const total = Math.max(0, Number(scrollWidth) || 0);
+  const tol = Number.isFinite(tolerance) ? Math.max(0, tolerance) : 2;
+  const hasOverflow = total > client + tol;
+  const canScrollLeft = hasOverflow && left > tol;
+  const canScrollRight = hasOverflow && left + client < total - tol;
+  const pageStep = Math.max(160, Math.floor(client * 0.8));
+  return { canScrollLeft, canScrollRight, pageStep };
+}
+
+function updateCategoryScrollButtons() {
+  const tabs = elements.categoryTabs;
+  if (!tabs) return;
+  const { canScrollLeft, canScrollRight } = computeTabScrollOverflow(
+    tabs.scrollLeft || 0,
+    tabs.clientWidth || 0,
+    tabs.scrollWidth || 0
+  );
+  if (elements.categoryScrollLeftBtn) {
+    elements.categoryScrollLeftBtn.style.display = canScrollLeft ? "inline-flex" : "none";
+  }
+  if (elements.categoryScrollRightBtn) {
+    elements.categoryScrollRightBtn.style.display = canScrollRight ? "inline-flex" : "none";
+  }
+}
+
+function applyGroupLayoutUI(layout = state.groupLayout) {
+  const normalized = layout === "rows" ? "rows" : DEFAULT_GROUP_LAYOUT;
+  if (elements.groupGrid) {
+    elements.groupGrid.classList.toggle("layout-rows", normalized === "rows");
+  }
+  if (elements.layoutGridBtn) {
+    elements.layoutGridBtn.setAttribute("aria-pressed", normalized === "grid" ? "true" : "false");
+  }
+  if (elements.layoutRowsBtn) {
+    elements.layoutRowsBtn.setAttribute("aria-pressed", normalized === "rows" ? "true" : "false");
+  }
+}
+
+async function setGroupLayout(layout, { persist = true } = {}) {
+  const normalized = layout === "rows" ? "rows" : DEFAULT_GROUP_LAYOUT;
+  state.groupLayout = normalized;
+  applyGroupLayoutUI(normalized);
+
+  if (persist) {
+    try {
+      await rawWrite(GROUP_LAYOUT_KEY, normalized);
+    } catch {}
+    if (typeof localStorage !== "undefined" && typeof chrome !== "undefined" && chrome.storage?.local) {
+      try {
+        localStorage.setItem(GROUP_LAYOUT_KEY, normalized);
+      } catch {}
+    }
+  }
+
+  return normalized;
 }
 
 // ==========================================================================
@@ -1691,12 +1900,331 @@ async function handleExportBackup() {
   await openExportModal();
 }
 
+function showImportSuccessUndoBanner(importJob) {
+  if (!elements.undoBannerText || !elements.undoBanner || !importJob) return;
+  elements.undoBannerText.textContent = t(
+    "importSuccessMsg",
+    importJob.addedLinkIds.length,
+    importJob.skippedCount,
+    importJob.conflictCount
+  );
+  elements.undoBanner.style.display = "flex";
+}
+
+async function fetchBrowserBookmarkTree() {
+  const api =
+    typeof chrome !== "undefined" && chrome.bookmarks?.getTree
+      ? chrome.bookmarks
+      : typeof browser !== "undefined" && browser.bookmarks?.getTree
+        ? browser.bookmarks
+        : null;
+  if (!api) return null;
+
+  try {
+    const maybePromise = api.getTree();
+    if (maybePromise && typeof maybePromise.then === "function") {
+      return await maybePromise;
+    }
+  } catch {
+    // Fallback to callback-based bookmarks.getTree
+  }
+
+  return await new Promise((resolve, reject) => {
+    try {
+      api.getTree((nodes) => {
+        const lastErr = typeof chrome !== "undefined" ? chrome.runtime?.lastError : null;
+        if (lastErr) {
+          reject(new Error(lastErr.message || String(lastErr)));
+        } else {
+          resolve(nodes);
+        }
+      });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function openImportSourceModal() {
+  const container = document.createElement("div");
+  container.className = "import-source-modal";
+
+  const currentBrowser = detectCurrentBrowser(
+    typeof navigator !== "undefined" ? navigator.userAgent : ""
+  );
+
+  const allBrowsers = [
+    { id: "chrome", name: "Google Chrome", hintKey: "importExportHintChrome" },
+    { id: "edge", name: "Microsoft Edge", hintKey: "importExportHintEdge" },
+    { id: "firefox", name: "Mozilla Firefox", hintKey: "importExportHintFirefox" },
+    { id: "safari", name: "Safari", hintKey: "importExportHintSafari" }
+  ];
+
+  const currentEntry = allBrowsers.find((b) => b.id === currentBrowser.id) || {
+    id: currentBrowser.id,
+    name: currentBrowser.name,
+    hintKey: "importExportHintOther"
+  };
+  const otherEntries = ["safari", "edge", "firefox", "chrome"]
+    .filter((id) => id !== currentEntry.id)
+    .map((id) => allBrowsers.find((b) => b.id === id))
+    .filter(Boolean);
+
+  const orderedBrowsers = [
+    { ...currentEntry, isCurrent: true },
+    ...otherEntries.map((b) => ({ ...b, isCurrent: false })),
+    {
+      id: "other",
+      name: t("importOtherBrowserName"),
+      hintKey: "importExportHintOther",
+      isCurrent: false
+    }
+  ];
+
+  let currentStep = 1;
+  let selectedBrowserId = currentEntry.id;
+
+  function getPrimaryBtn() {
+    return state.activeModal?.querySelector(".modal-footer .btn-primary") || null;
+  }
+
+  function clearContainer() {
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+  }
+
+  function renderStep1() {
+    currentStep = 1;
+    clearContainer();
+
+    const lead = document.createElement("p");
+    lead.className = "import-source-lead";
+    lead.textContent = t("importSourceLead");
+    container.appendChild(lead);
+
+    const cards = document.createElement("div");
+    cards.className = "import-source-cards";
+
+    function createSourceCard(iconSvg, titleText, descText, onClick) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "import-source-card";
+
+      const iconWrap = document.createElement("span");
+      iconWrap.className = "import-source-card-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      renderSvgIcon(iconWrap, iconSvg);
+
+      const titleEl = document.createElement("span");
+      titleEl.className = "import-source-card-title";
+      titleEl.textContent = titleText;
+
+      const descEl = document.createElement("span");
+      descEl.className = "import-source-card-desc";
+      descEl.textContent = descText;
+
+      card.appendChild(iconWrap);
+      card.appendChild(titleEl);
+      card.appendChild(descEl);
+      card.addEventListener("click", onClick);
+      return card;
+    }
+
+    const jsonCard = createSourceCard(
+      SVG_ICONS.import,
+      t("importSourceJsonTitle"),
+      t("importSourceJsonDesc"),
+      () => {
+        closeModal();
+        if (elements.importFileInput) {
+          elements.importFileInput.value = "";
+          elements.importFileInput.click();
+        }
+      }
+    );
+
+    const browserCard = createSourceCard(
+      SVG_ICONS.globe,
+      t("importSourceBrowserTitle"),
+      t("importSourceBrowserDesc"),
+      () => {
+        renderStep2();
+      }
+    );
+
+    cards.appendChild(jsonCard);
+    cards.appendChild(browserCard);
+    container.appendChild(cards);
+
+    const primaryBtn = getPrimaryBtn();
+    if (primaryBtn) {
+      primaryBtn.style.display = "none";
+    }
+  }
+
+  function renderStep2() {
+    currentStep = 2;
+    clearContainer();
+
+    const stepHeader = document.createElement("div");
+    stepHeader.className = "import-browser-step-header";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "btn btn-ghost btn-sm import-browser-back-btn";
+    backBtn.textContent = t("importBrowserBackBtn");
+    backBtn.addEventListener("click", () => {
+      renderStep1();
+    });
+
+    const stepTitle = document.createElement("span");
+    stepTitle.className = "import-browser-step-title";
+    stepTitle.textContent = t("importBrowserSelectTitle");
+
+    stepHeader.appendChild(backBtn);
+    stepHeader.appendChild(stepTitle);
+    container.appendChild(stepHeader);
+
+    const listEl = document.createElement("div");
+    listEl.className = "import-browser-list";
+    listEl.setAttribute("role", "radiogroup");
+    listEl.setAttribute("aria-label", t("importBrowserSelectTitle"));
+
+    const infoBox = document.createElement("div");
+    infoBox.className = "import-browser-info-box";
+    const infoHintEl = document.createElement("div");
+    const sandboxNoteEl = document.createElement("div");
+    sandboxNoteEl.className = "import-browser-sandbox-note";
+    infoBox.appendChild(infoHintEl);
+    infoBox.appendChild(sandboxNoteEl);
+
+    const optionLabels = [];
+
+    function syncSelectedBrowser() {
+      const selected = orderedBrowsers.find((b) => b.id === selectedBrowserId) || orderedBrowsers[0];
+      for (const entry of optionLabels) {
+        entry.labelEl.classList.toggle("is-selected", entry.id === selected.id);
+        entry.radioEl.checked = entry.id === selected.id;
+      }
+
+      const primaryBtn = getPrimaryBtn();
+      if (selected.isCurrent) {
+        infoHintEl.textContent = t("importDirectDesc");
+        sandboxNoteEl.style.display = "none";
+        if (primaryBtn) {
+          primaryBtn.style.display = "";
+          primaryBtn.textContent = t("importDirectBtn");
+        }
+      } else {
+        infoHintEl.textContent = t(selected.hintKey);
+        sandboxNoteEl.textContent = t("importCrossBrowserSandboxNote");
+        sandboxNoteEl.style.display = "block";
+        if (primaryBtn) {
+          primaryBtn.style.display = "";
+          primaryBtn.textContent = t("importSelectHtmlBtn");
+        }
+      }
+    }
+
+    for (const browserItem of orderedBrowsers) {
+      const optionLabel = document.createElement("label");
+      optionLabel.className = "import-browser-option";
+
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "importBrowserSource";
+      radio.value = browserItem.id;
+      radio.checked = browserItem.id === selectedBrowserId;
+      radio.addEventListener("change", () => {
+        if (radio.checked) {
+          selectedBrowserId = browserItem.id;
+          syncSelectedBrowser();
+        }
+      });
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "import-browser-option-name";
+      nameSpan.textContent = browserItem.name;
+
+      optionLabel.appendChild(radio);
+      optionLabel.appendChild(nameSpan);
+
+      if (browserItem.isCurrent) {
+        const badge = document.createElement("span");
+        badge.className = "import-browser-direct-badge";
+        badge.textContent = t("importCurrentBrowserBadge");
+        optionLabel.appendChild(badge);
+      }
+
+      optionLabels.push({ id: browserItem.id, labelEl: optionLabel, radioEl: radio });
+      listEl.appendChild(optionLabel);
+    }
+
+    container.appendChild(listEl);
+    container.appendChild(infoBox);
+    syncSelectedBrowser();
+  }
+
+  openModal(
+    t("importSourceTitle"),
+    container,
+    async () => {
+      if (currentStep !== 2) {
+        return false;
+      }
+
+      const selected = orderedBrowsers.find((b) => b.id === selectedBrowserId) || orderedBrowsers[0];
+      if (selected.isCurrent) {
+        try {
+          const treeNodes = await fetchBrowserBookmarkTree();
+          if (!treeNodes) {
+            openImportErrorsModal([t("importDirectApiUnavailableError")]);
+            return false;
+          }
+
+          const parsed = convertBookmarkTreeNodes(treeNodes);
+          if (parsed.items.length === 0) {
+            openImportErrorsModal([t("importDirectNoBookmarksError")]);
+            return false;
+          }
+
+          openHtmlImportPreviewModal(t("importDirectBookmarksTitle", selected.name), parsed);
+          return false;
+        } catch (err) {
+          openImportErrorsModal([err?.message || t("importDirectApiUnavailableError")]);
+          return false;
+        }
+      }
+
+      if (elements.importHtmlFileInput) {
+        elements.importHtmlFileInput.value = "";
+        elements.importHtmlFileInput.click();
+      }
+      return true;
+    },
+    t("importDirectBtn")
+  );
+
+  renderStep1();
+}
+
 async function handleImportFile(file) {
   let text;
   try {
     text = await file.text();
   } catch (err) {
     alert(`Could not read file: ${err.message}`);
+    return;
+  }
+
+  if (isNetscapeBookmarkHtml(text, file.name)) {
+    const parsed = parseNetscapeBookmarkHtml(text);
+    if (parsed.items.length === 0) {
+      openImportErrorsModal([t("htmlImportNoLinksError")]);
+      return;
+    }
+    openHtmlImportPreviewModal(file.name, parsed);
     return;
   }
 
@@ -1712,6 +2240,376 @@ async function handleImportFile(file) {
   }
 
   openImportPreviewModal(file.name, text, preview);
+}
+
+function openHtmlImportPreviewModal(fileName, parsed) {
+  const container = document.createElement("div");
+  container.className = "html-import-modal-content";
+
+  // Local privacy banner & file name
+  const localBanner = document.createElement("div");
+  localBanner.className = "html-import-local-banner";
+  const fileSpan = document.createElement("span");
+  fileSpan.className = "html-import-filename";
+  fileSpan.textContent = fileName;
+  const privacySpan = document.createElement("span");
+  privacySpan.textContent = t("htmlImportLocalNotice");
+  localBanner.appendChild(fileSpan);
+  localBanner.appendChild(privacySpan);
+  container.appendChild(localBanner);
+
+  // Controls Panel
+  const controlsPanel = document.createElement("div");
+  controlsPanel.className = "html-import-controls";
+
+  const strategyGroup = document.createElement("div");
+  strategyGroup.className = "form-group";
+  const strategyLabel = document.createElement("label");
+  strategyLabel.className = "form-label";
+  strategyLabel.htmlFor = "htmlImportStrategySelect";
+  strategyLabel.textContent = t("htmlImportStrategyLabel");
+  const strategySelect = document.createElement("select");
+  strategySelect.id = "htmlImportStrategySelect";
+  strategySelect.className = "html-import-select";
+
+  const strategyOptions = [
+    { value: "breadcrumb", label: t("htmlStrategyBreadcrumb") },
+    { value: "flatten2", label: t("htmlStrategyFlatten2") },
+    { value: "single-leaf", label: t("htmlStrategySingleLeaf") },
+    { value: "single-domain", label: t("htmlStrategySingleDomain") }
+  ];
+  for (const opt of strategyOptions) {
+    const optionEl = document.createElement("option");
+    optionEl.value = opt.value;
+    optionEl.textContent = opt.label;
+    strategySelect.appendChild(optionEl);
+  }
+  strategyGroup.appendChild(strategyLabel);
+  strategyGroup.appendChild(strategySelect);
+  controlsPanel.appendChild(strategyGroup);
+
+  const targetTabGroup = document.createElement("div");
+  targetTabGroup.className = "form-group";
+  targetTabGroup.style.display = "none";
+  const targetTabLabel = document.createElement("label");
+  targetTabLabel.className = "form-label";
+  targetTabLabel.htmlFor = "htmlImportTargetTabInput";
+  targetTabLabel.textContent = t("htmlTargetTabLabel");
+  const targetTabInput = document.createElement("input");
+  targetTabInput.id = "htmlImportTargetTabInput";
+  targetTabInput.className = "form-input";
+  targetTabInput.type = "text";
+  targetTabInput.value = "Imported";
+  targetTabGroup.appendChild(targetTabLabel);
+  targetTabGroup.appendChild(targetTabInput);
+  controlsPanel.appendChild(targetTabGroup);
+
+  const optionsList = document.createElement("div");
+  optionsList.className = "html-import-options-list";
+
+  function makeCheckboxRow(id, labelText, checked) {
+    const row = document.createElement("label");
+    row.className = "html-import-checkbox-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.id = id;
+    cb.checked = checked;
+    const txt = document.createElement("span");
+    txt.textContent = labelText;
+    row.appendChild(cb);
+    row.appendChild(txt);
+    return { row, cb };
+  }
+
+  const stripWrappersOpt = makeCheckboxRow(
+    "htmlImportStripWrappersCheckbox",
+    t("htmlStripWrappersLabel"),
+    true
+  );
+  const autoDetectBadgeOpt = makeCheckboxRow(
+    "htmlImportAutoBadgeCheckbox",
+    t("htmlAutoDetectBadgeLabel"),
+    true
+  );
+  const leafBadgeOpt = makeCheckboxRow(
+    "htmlImportLeafBadgeCheckbox",
+    t("htmlUseLeafBadgeLabel"),
+    false
+  );
+  leafBadgeOpt.row.style.display = "none";
+
+  optionsList.appendChild(stripWrappersOpt.row);
+  optionsList.appendChild(autoDetectBadgeOpt.row);
+  optionsList.appendChild(leafBadgeOpt.row);
+  controlsPanel.appendChild(optionsList);
+  container.appendChild(controlsPanel);
+
+  // Summary Bar
+  const summaryBar = document.createElement("div");
+  summaryBar.className = "html-import-summary-bar";
+
+  const statsWrap = document.createElement("div");
+  const statsTextEl = document.createElement("div");
+  statsTextEl.className = "html-import-stats-text";
+  const skippedNoteEl = document.createElement("div");
+  skippedNoteEl.className = "html-import-skipped-note";
+  skippedNoteEl.style.display = "none";
+  statsWrap.appendChild(statsTextEl);
+  statsWrap.appendChild(skippedNoteEl);
+
+  const quickActions = document.createElement("div");
+  quickActions.className = "html-import-quick-actions";
+  const selectAllBtn = document.createElement("button");
+  selectAllBtn.type = "button";
+  selectAllBtn.className = "btn btn-ghost btn-xs";
+  selectAllBtn.textContent = t("htmlSelectAllBtn");
+  const deselectAllBtn = document.createElement("button");
+  deselectAllBtn.type = "button";
+  deselectAllBtn.className = "btn btn-ghost btn-xs";
+  deselectAllBtn.textContent = t("htmlDeselectAllBtn");
+  quickActions.appendChild(selectAllBtn);
+  quickActions.appendChild(deselectAllBtn);
+
+  summaryBar.appendChild(statsWrap);
+  summaryBar.appendChild(quickActions);
+  container.appendChild(summaryBar);
+
+  // Validation message
+  const validationMsg = document.createElement("div");
+  validationMsg.className = "html-import-validation-msg";
+  validationMsg.style.display = "none";
+  validationMsg.textContent = t("htmlImportSelectAtLeastOne");
+  container.appendChild(validationMsg);
+
+  // Interactive Preview Tree
+  const previewTree = document.createElement("div");
+  previewTree.className = "html-import-preview-tree";
+  container.appendChild(previewTree);
+
+  let currentFlattened = null;
+  const deselectedGroupKeys = new Set();
+  const selectedGroupKeys = new Set();
+  const groupCheckboxes = [];
+
+  function syncSelectionState() {
+    selectedGroupKeys.clear();
+    let selCats = 0;
+    let selGroups = 0;
+    let selLinks = 0;
+
+    if (currentFlattened) {
+      for (const cat of currentFlattened.categories) {
+        let catHasSelected = false;
+        for (const grp of cat.groups) {
+          if (!deselectedGroupKeys.has(grp.key)) {
+            selectedGroupKeys.add(grp.key);
+            selGroups += 1;
+            selLinks += grp.links.length;
+            catHasSelected = true;
+          }
+        }
+        if (catHasSelected) selCats += 1;
+      }
+
+      statsTextEl.textContent = t(
+        "htmlImportStatsSummary",
+        selCats,
+        selGroups,
+        selLinks,
+        currentFlattened.stats.maxDepth
+      );
+
+      const dups = currentFlattened.stats.duplicateCount || 0;
+      const invalid = currentFlattened.stats.skippedInvalidCount || 0;
+      if (dups > 0 || invalid > 0) {
+        skippedNoteEl.textContent = t("htmlImportSkippedNote", dups, invalid);
+        skippedNoteEl.style.display = "block";
+      } else {
+        skippedNoteEl.style.display = "none";
+      }
+    }
+
+    const confirmBtn = state.activeModal?.querySelector(".modal-footer .btn-primary");
+    if (selGroups === 0) {
+      validationMsg.style.display = "block";
+      if (confirmBtn) confirmBtn.disabled = true;
+    } else {
+      validationMsg.style.display = "none";
+      if (confirmBtn) confirmBtn.disabled = false;
+    }
+  }
+
+  function renderTree() {
+    while (previewTree.firstChild) {
+      previewTree.removeChild(previewTree.firstChild);
+    }
+    groupCheckboxes.length = 0;
+
+    if (!currentFlattened) return;
+
+    for (const cat of currentFlattened.categories) {
+      const catBlock = document.createElement("div");
+      catBlock.className = "html-import-cat-block";
+
+      const catHeader = document.createElement("div");
+      catHeader.className = "html-import-cat-header";
+      const catNameSpan = document.createElement("span");
+      catNameSpan.textContent = cat.name;
+      const catLinkTotal = cat.groups.reduce((sum, g) => sum + g.links.length, 0);
+      const catCountSpan = document.createElement("span");
+      catCountSpan.className = "html-import-cat-count";
+      catCountSpan.textContent = t("tabGroupLinkCount", cat.groups.length, catLinkTotal);
+      catHeader.appendChild(catNameSpan);
+      catHeader.appendChild(catCountSpan);
+      catBlock.appendChild(catHeader);
+
+      for (const grp of cat.groups) {
+        const grpCard = document.createElement("div");
+        grpCard.className = "html-import-group-card";
+
+        const grpRow = document.createElement("label");
+        grpRow.className = "html-import-group-row";
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !deselectedGroupKeys.has(grp.key);
+        cb.dataset.groupKey = grp.key;
+        cb.addEventListener("change", () => {
+          if (cb.checked) {
+            deselectedGroupKeys.delete(grp.key);
+          } else {
+            deselectedGroupKeys.add(grp.key);
+          }
+          syncSelectionState();
+        });
+        groupCheckboxes.push(cb);
+
+        const grpName = document.createElement("span");
+        grpName.className = "html-import-group-name";
+        grpName.textContent = grp.name;
+
+        const grpPill = document.createElement("span");
+        grpPill.className = "html-import-group-pill";
+        grpPill.textContent = String(grp.links.length);
+
+        grpRow.appendChild(cb);
+        grpRow.appendChild(grpName);
+        grpRow.appendChild(grpPill);
+        grpCard.appendChild(grpRow);
+
+        const previewList = document.createElement("div");
+        previewList.className = "html-import-group-links-preview";
+        const sampleLinks = grp.links.slice(0, 3);
+        for (const lnk of sampleLinks) {
+          const chip = document.createElement("span");
+          chip.className = "html-import-link-chip";
+          chip.textContent = lnk.badge ? `[${lnk.badge}] ${lnk.name}` : lnk.name;
+          chip.title = lnk.url;
+          previewList.appendChild(chip);
+        }
+        if (grp.links.length > 3) {
+          const moreChip = document.createElement("span");
+          moreChip.className = "html-import-link-chip is-more";
+          moreChip.textContent = t("htmlImportPreviewMore", grp.links.length - 3);
+          previewList.appendChild(moreChip);
+        }
+
+        grpCard.appendChild(previewList);
+        catBlock.appendChild(grpCard);
+      }
+
+      previewTree.appendChild(catBlock);
+    }
+  }
+
+  function refreshFlattenedPreview(resetDeselections = false) {
+    const strategy = strategySelect.value;
+    const isSingleTab = strategy === "single-leaf" || strategy === "single-domain";
+    targetTabGroup.style.display = isSingleTab ? "flex" : "none";
+    leafBadgeOpt.row.style.display = strategy === "flatten2" ? "flex" : "none";
+
+    if (resetDeselections) {
+      deselectedGroupKeys.clear();
+    }
+
+    currentFlattened = flattenHtmlBookmarks(parsed, {
+      strategy,
+      stripWrapperFolders: stripWrappersOpt.cb.checked,
+      autoDetectBadge: autoDetectBadgeOpt.cb.checked,
+      useLeafAsBadgeInFlatten2: leafBadgeOpt.cb.checked,
+      targetCategoryName: targetTabInput.value
+    });
+
+    renderTree();
+    syncSelectionState();
+  }
+
+  strategySelect.addEventListener("change", () => refreshFlattenedPreview(true));
+  targetTabInput.addEventListener("input", () => refreshFlattenedPreview(true));
+  stripWrappersOpt.cb.addEventListener("change", () => refreshFlattenedPreview(true));
+  autoDetectBadgeOpt.cb.addEventListener("change", () => refreshFlattenedPreview(false));
+  leafBadgeOpt.cb.addEventListener("change", () => refreshFlattenedPreview(false));
+
+  selectAllBtn.addEventListener("click", () => {
+    deselectedGroupKeys.clear();
+    for (const cb of groupCheckboxes) {
+      cb.checked = true;
+    }
+    syncSelectionState();
+  });
+
+  deselectAllBtn.addEventListener("click", () => {
+    for (const cb of groupCheckboxes) {
+      cb.checked = false;
+      if (cb.dataset.groupKey) {
+        deselectedGroupKeys.add(cb.dataset.groupKey);
+      }
+    }
+    syncSelectionState();
+  });
+
+  openModal(
+    t("htmlImportTitle"),
+    container,
+    async () => {
+      syncSelectionState();
+      if (selectedGroupKeys.size === 0) {
+        return false;
+      }
+
+      try {
+        const importObj = buildImportJsonFromFlattened(currentFlattened, selectedGroupKeys);
+        const jsonStr = JSON.stringify(importObj);
+
+        const preview = await generateImportPreview({
+          fileContent: jsonStr,
+          fileName
+        });
+
+        if (!preview.valid) {
+          openImportErrorsModal(preview.errors);
+          return false;
+        }
+
+        const result = await executeImport({
+          importData: jsonStr,
+          fileName,
+          expectedPlanSignature: preview.planSignature
+        });
+
+        state.lastImportJobId = result.importJob.id;
+        await initWorkbench();
+        showImportSuccessUndoBanner(result.importJob);
+        return true;
+      } catch (err) {
+        alert(`Import failed: ${err.message}`);
+        return false;
+      }
+    },
+    t("htmlImportConfirmBtn")
+  );
+
+  refreshFlattenedPreview(true);
 }
 
 function openImportErrorsModal(errors) {
@@ -1897,13 +2795,7 @@ function openImportPreviewModal(fileName, fileContent, preview, noticeMessage = 
         await initWorkbench();
 
         // Show Undo Banner
-        elements.undoBannerText.textContent = t(
-          "importSuccessMsg",
-          result.importJob.addedLinkIds.length,
-          result.importJob.skippedCount,
-          result.importJob.conflictCount
-        );
-        elements.undoBanner.style.display = "flex";
+        showImportSuccessUndoBanner(result.importJob);
 
         return true;
       } catch (err) {
@@ -2125,6 +3017,7 @@ async function switchCategory(catId, preserveFocus = false) {
   if (activeTabEl && typeof activeTabEl.scrollIntoView === "function") {
     activeTabEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }
+  updateCategoryScrollButtons();
 }
 
 // ==========================================================================
@@ -2583,6 +3476,15 @@ function renderCategoryTabs(maintainActiveFocus = false) {
   if (elements.addCategoryBtn) {
     elements.addCategoryBtn.style.display = state.isManageMode ? "inline-flex" : "none";
   }
+
+  const activeTabEl = elements.categoryTabs.querySelector(".category-tab.active");
+  if (activeTabEl && typeof activeTabEl.scrollIntoView === "function") {
+    activeTabEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }
+  updateCategoryScrollButtons();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(updateCategoryScrollButtons);
+  }
 }
 
 function renderActiveCategoryHeader() {
@@ -2621,6 +3523,7 @@ async function renderGroups() {
   if (elements.sortCreatedBtn) {
     elements.sortCreatedBtn.setAttribute("aria-pressed", sortMode === "created_at" ? "true" : "false");
   }
+  applyGroupLayoutUI(state.groupLayout);
 
   const currentGroups = state.data.groups.filter((g) => g.categoryId === activeCat.id);
 
@@ -5240,5 +6143,7 @@ export {
   refreshSearchResults,
   handleSearchDialogKeydown,
   handleGlobalSearchKeydown,
+  computeTabScrollOverflow,
+  setGroupLayout,
   initWorkbench
 };
