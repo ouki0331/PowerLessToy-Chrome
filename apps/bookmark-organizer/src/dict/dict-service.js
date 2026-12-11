@@ -16,6 +16,8 @@ import {
 import { parseDictCommand, detectLanguage } from "./lang-detector.js";
 import {
   lookupWord,
+  lookupEnglishToJapanese,
+  ensureReverseIndexForPack,
   getInstalledPacks,
   installPack,
   installPackFromChunks,
@@ -172,7 +174,70 @@ export async function searchDictionary(rawQuery, { context = "", htmlLang = "" }
 
   const lang = detection.lang;
   const installedPacks = await getInstalledPacks();
-  const packForLang = installedPacks.find((p) => p.language === lang);
+  const toPackInfo = (p) => (p ? {
+    packId: p.packId,
+    name: p.name,
+    source: p.source,
+    license: p.license,
+    attribution: p.attribution
+  } : null);
+
+  if (lang === "en") {
+    const enPack = installedPacks.find((p) => p.language === "en" || p.packId === "en_wordnet");
+    const jaPack = installedPacks.find((p) => p.language === "ja" || p.packId === "ja_jmdict");
+
+    if (!enPack && !jaPack) {
+      return {
+        isEnabled: true,
+        query: targetWord,
+        detectedLang: lang,
+        supported: true,
+        packInstalled: false,
+        entries: [],
+        enJaEntries: [],
+        enEnEntries: [],
+        hasEnJa: false,
+        hasEnEn: false,
+        message: "The English (WordNet) or Japanese (JMdict) dictionary pack is not installed yet. You can install it from Settings → Dictionary."
+      };
+    }
+
+    if (jaPack && !jaPack.reverseIndexed) {
+      await ensureReverseIndexForPack(jaPack.packId);
+    }
+
+    const [enEnEntries, enJaEntries] = await Promise.all([
+      enPack ? lookupWord(targetWord, { lang: "en", limit: 10 }) : Promise.resolve([]),
+      jaPack ? lookupEnglishToJapanese(targetWord, { limit: 10 }) : Promise.resolve([])
+    ]);
+
+    const entries = enEnEntries.length > 0 ? enEnEntries : enJaEntries;
+    if (enEnEntries.length > 0 || enJaEntries.length > 0) {
+      addHistory(targetWord, lang).catch(() => {});
+    }
+
+    const enPackInfo = toPackInfo(enPack);
+    const jaPackInfo = toPackInfo(jaPack);
+
+    return {
+      isEnabled: true,
+      query: targetWord,
+      detectedLang: lang,
+      ambiguous: detection.ambiguous,
+      supported: true,
+      packInstalled: true,
+      packInfo: enPackInfo || jaPackInfo,
+      enPackInfo,
+      jaPackInfo,
+      entries,
+      enJaEntries,
+      enEnEntries,
+      hasEnJa: enJaEntries.length > 0,
+      hasEnEn: enEnEntries.length > 0
+    };
+  }
+
+  const packForLang = installedPacks.find((p) => p.language === lang || (lang === "ja" && p.packId === "ja_jmdict"));
 
   // 5. If pack is not installed, prompt user to install it
   if (!packForLang) {
@@ -189,7 +254,10 @@ export async function searchDictionary(rawQuery, { context = "", htmlLang = "" }
   }
 
   // 6. Point lookup in IndexedDB
-  const matches = await lookupWord(targetWord, { lang, limit: 10 });
+  const rawMatches = await lookupWord(targetWord, { lang, limit: 10 });
+  const matches = lang === "ja"
+    ? rawMatches.map((entry) => ({ ...entry, direction: "ja-en" }))
+    : rawMatches;
 
   // Record lookup history
   if (matches.length > 0) {
@@ -203,13 +271,7 @@ export async function searchDictionary(rawQuery, { context = "", htmlLang = "" }
     ambiguous: detection.ambiguous,
     supported: true,
     packInstalled: true,
-    packInfo: {
-      packId: packForLang.packId,
-      name: packForLang.name,
-      source: packForLang.source,
-      license: packForLang.license,
-      attribution: packForLang.attribution
-    },
+    packInfo: toPackInfo(packForLang),
     entries: matches
   };
 }

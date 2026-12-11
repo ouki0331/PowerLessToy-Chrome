@@ -65,6 +65,10 @@
       baseFormOf: (q) => `Base form of "${q}"`,
       prefixMatchFor: (q) => `Closest matches for "${q}"`,
       synonyms: "Synonyms",
+      dirEnJa: "EN → JA",
+      dirEnEn: "EN → EN",
+      dirJaEn: "JA → EN",
+      pronounceJa: "Pronounce Japanese",
       noDefinitions: "No dictionary definitions found for this word.",
       searchFailed: "Dictionary lookup failed.",
       aiExplain: "Explain in Context with AI",
@@ -97,6 +101,10 @@
       baseFormOf: (q) => `「${q}」の基本形`,
       prefixMatchFor: (q) => `「${q}」の前方一致`,
       synonyms: "類義語",
+      dirEnJa: "英和 (EN→JA)",
+      dirEnEn: "英英 (EN→EN)",
+      dirJaEn: "和英 (JA→EN)",
+      pronounceJa: "日本語を発音",
       noDefinitions: "この単語の辞書定義が見つかりませんでした。",
       searchFailed: "辞書検索に失敗しました。",
       aiExplain: "AI で文脈解説",
@@ -621,6 +629,54 @@
       background: var(--pt-accent-soft);
       color: var(--pt-accent);
     }
+    .pt-dict-dir-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+    }
+    .pt-dict-dir-pill {
+      height: 24px;
+      padding: 0 10px;
+      border: 1px solid var(--pt-border);
+      border-radius: 999px;
+      background: var(--pt-bg);
+      color: var(--pt-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .pt-dict-dir-pill:hover {
+      border-color: var(--pt-accent);
+      color: var(--pt-text);
+    }
+    .pt-dict-dir-pill.is-active {
+      border-color: var(--pt-accent);
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+    }
+    .pt-dict-ja-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pt-dict-ja-head-main {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+    .pt-dict-ja-word {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--pt-text);
+      word-break: break-word;
+    }
   `;
 
   function ensureHost() {
@@ -1060,8 +1116,20 @@
       return;
     }
 
-    const entries = Array.isArray(res.entries) ? res.entries : [];
-    if (entries.length === 0) {
+    const rawEntries = Array.isArray(res.entries) ? res.entries : [];
+    const detectedLang = res.detectedLang || rawEntries[0]?.language || "en";
+    const enJaEntries = detectedLang === "en"
+      ? (Array.isArray(res.enJaEntries) ? res.enJaEntries : rawEntries.filter((e) => e.direction === "en-ja"))
+      : [];
+    const enEnEntries = detectedLang === "en"
+      ? (Array.isArray(res.enEnEntries) ? res.enEnEntries : rawEntries.filter((e) => e.direction !== "en-ja"))
+      : [];
+
+    const hasAnyEntries = detectedLang === "en"
+      ? (enJaEntries.length > 0 || enEnEntries.length > 0)
+      : rawEntries.length > 0;
+
+    if (!hasAnyEntries) {
       const emptyDiv = document.createElement("div");
       emptyDiv.className = "pt-dict-status";
       emptyDiv.textContent = labels.noDefinitions;
@@ -1083,360 +1151,488 @@
       return;
     }
 
-    const primary = entries[0];
-    const detectedLang = res.detectedLang || primary.language || "en";
+    const hasBothEnDirections = detectedLang === "en" && enJaEntries.length > 0 && enEnEntries.length > 0;
+    let activeMode = detectedLang === "en"
+      ? (enJaEntries.length > 0 ? "en-ja" : "en-en")
+      : "ja-en";
 
-    // Update header with primary word, reading, POS badges, TTS, and Copy
-    shell.titleWrap.replaceChildren();
-    const primaryWordEl = document.createElement("span");
-    primaryWordEl.className = "pt-dict-pop-word";
-    primaryWordEl.textContent = primary.word;
-    shell.titleWrap.appendChild(primaryWordEl);
+    let enJaPill = null;
+    let enEnPill = null;
 
-    if (primary.reading && primary.reading !== primary.word) {
-      const readingEl = document.createElement("span");
-      readingEl.className = "pt-dict-pop-reading";
-      readingEl.textContent = `[${primary.reading}]`;
-      shell.titleWrap.appendChild(readingEl);
+    if (hasBothEnDirections) {
+      const dirBar = document.createElement("div");
+      dirBar.className = "pt-dict-dir-bar";
+      dirBar.setAttribute("role", "tablist");
+
+      enJaPill = document.createElement("button");
+      enJaPill.type = "button";
+      enJaPill.className = "pt-dict-dir-pill";
+      enJaPill.setAttribute("role", "tab");
+      enJaPill.textContent = labels.dirEnJa;
+
+      enEnPill = document.createElement("button");
+      enEnPill.type = "button";
+      enEnPill.className = "pt-dict-dir-pill";
+      enEnPill.setAttribute("role", "tab");
+      enEnPill.textContent = labels.dirEnEn;
+
+      dirBar.appendChild(enJaPill);
+      dirBar.appendChild(enEnPill);
+      shell.card.insertBefore(dirBar, shell.body);
     }
 
-    if (Array.isArray(primary.pos)) {
-      for (const posTag of primary.pos.slice(0, 3)) {
-        const posEl = document.createElement("span");
-        posEl.className = "pt-dict-pop-pos";
-        posEl.textContent = posTag;
-        shell.titleWrap.appendChild(posEl);
+    function syncDirPills(mode) {
+      if (!enJaPill || !enEnPill) return;
+      const isJa = mode === "en-ja";
+      enJaPill.classList.toggle("is-active", isJa);
+      enJaPill.setAttribute("aria-selected", String(isJa));
+      enEnPill.classList.toggle("is-active", !isJa);
+      enEnPill.setAttribute("aria-selected", String(!isJa));
+    }
+
+    function renderLookupMode(mode) {
+      activeMode = mode;
+      syncDirPills(mode);
+
+      const activeEntries = mode === "en-ja"
+        ? enJaEntries
+        : (mode === "en-en" ? enEnEntries : rawEntries);
+      const primary = activeEntries[0];
+      if (!primary) return;
+
+      const isEnJa = mode === "en-ja";
+      const headerQueryWord = isEnJa ? (res.query || cleanQuery) : primary.word;
+
+      // Update header
+      shell.titleWrap.replaceChildren();
+      const primaryWordEl = document.createElement("span");
+      primaryWordEl.className = "pt-dict-pop-word";
+      primaryWordEl.textContent = headerQueryWord;
+      shell.titleWrap.appendChild(primaryWordEl);
+
+      if (!isEnJa) {
+        if (primary.reading && primary.reading !== primary.word) {
+          const readingEl = document.createElement("span");
+          readingEl.className = "pt-dict-pop-reading";
+          readingEl.textContent = `[${primary.reading}]`;
+          shell.titleWrap.appendChild(readingEl);
+        }
+
+        if (Array.isArray(primary.pos)) {
+          for (const posTag of primary.pos.slice(0, 3)) {
+            const posEl = document.createElement("span");
+            posEl.className = "pt-dict-pop-pos";
+            posEl.textContent = posTag;
+            shell.titleWrap.appendChild(posEl);
+          }
+        }
       }
-    }
 
-    // Add TTS & Copy buttons before Close button
-    shell.actions.replaceChildren();
+      // Header actions: TTS, Copy, optional Translate, Close
+      shell.actions.replaceChildren();
 
-    const ttsBtn = document.createElement("button");
-    ttsBtn.type = "button";
-    ttsBtn.className = "pt-dict-icon-btn";
-    ttsBtn.title = labels.pronounce;
-    ttsBtn.setAttribute("aria-label", labels.pronounce);
-    ttsBtn.appendChild(createSpeakerIcon());
-    ttsBtn.addEventListener("click", () => {
-      const speakTarget = detectedLang === "ja" ? (primary.reading || primary.word) : primary.word;
-      speakWord(speakTarget, detectedLang);
-    });
-    shell.actions.appendChild(ttsBtn);
+      const ttsBtn = document.createElement("button");
+      ttsBtn.type = "button";
+      ttsBtn.className = "pt-dict-icon-btn";
+      ttsBtn.title = labels.pronounce;
+      ttsBtn.setAttribute("aria-label", labels.pronounce);
+      ttsBtn.appendChild(createSpeakerIcon());
+      ttsBtn.addEventListener("click", () => {
+        if (isEnJa) {
+          speakWord(headerQueryWord, "en");
+        } else {
+          const speakTarget = detectedLang === "ja" ? (primary.reading || primary.word) : primary.word;
+          speakWord(speakTarget, detectedLang);
+        }
+      });
+      shell.actions.appendChild(ttsBtn);
 
-    const firstSense = primary.senses?.[0];
-    const firstDef = firstSense
-      ? (firstSense.definition || (Array.isArray(firstSense.glosses) ? firstSense.glosses.join(", ") : ""))
-      : "";
-    const copyPayload = firstDef ? `${primary.word} — ${firstDef}` : primary.word;
+      const firstSense = primary.senses?.[0];
+      const firstDef = firstSense
+        ? (firstSense.definition || (Array.isArray(firstSense.glosses) ? firstSense.glosses.join(", ") : ""))
+        : "";
+      const copyPayload = isEnJa
+        ? `${headerQueryWord} — ${primary.word}${primary.reading && primary.reading !== primary.word ? ` [${primary.reading}]` : ""}${firstDef ? ` (${firstDef})` : ""}`
+        : (firstDef ? `${primary.word} — ${firstDef}` : primary.word);
 
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "pt-dict-icon-btn";
-    copyBtn.title = labels.copy;
-    copyBtn.setAttribute("aria-label", labels.copy);
-    copyBtn.appendChild(createCopyIcon());
-    const copyTextSpan = document.createElement("span");
-    copyBtn.appendChild(copyTextSpan);
-    copyBtn.addEventListener("click", () => copyWordSummary(copyPayload, copyBtn));
-    shell.actions.appendChild(copyBtn);
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "pt-dict-icon-btn";
+      copyBtn.title = labels.copy;
+      copyBtn.setAttribute("aria-label", labels.copy);
+      copyBtn.appendChild(createCopyIcon());
+      const copyTextSpan = document.createElement("span");
+      copyBtn.appendChild(copyTextSpan);
+      copyBtn.addEventListener("click", () => copyWordSummary(copyPayload, copyBtn));
+      shell.actions.appendChild(copyBtn);
 
-    if (isTranslateActive()) {
-      const headerTranslateBtn = document.createElement("button");
-      headerTranslateBtn.type = "button";
-      headerTranslateBtn.className = "pt-dict-icon-btn";
-      headerTranslateBtn.title = labels.translate;
-      headerTranslateBtn.setAttribute("aria-label", labels.translate);
-      headerTranslateBtn.appendChild(createTranslateIcon());
-      headerTranslateBtn.addEventListener("click", () => {
-        performTranslate(cleanQuery, {
-          context,
-          anchorRect: anchorRect || lastPopoverAnchorRect
+      if (isTranslateActive()) {
+        const headerTranslateBtn = document.createElement("button");
+        headerTranslateBtn.type = "button";
+        headerTranslateBtn.className = "pt-dict-icon-btn";
+        headerTranslateBtn.title = labels.translate;
+        headerTranslateBtn.setAttribute("aria-label", labels.translate);
+        headerTranslateBtn.appendChild(createTranslateIcon());
+        headerTranslateBtn.addEventListener("click", () => {
+          performTranslate(cleanQuery, {
+            context,
+            anchorRect: anchorRect || lastPopoverAnchorRect
+          });
         });
-      });
-      shell.actions.appendChild(headerTranslateBtn);
-    }
+        shell.actions.appendChild(headerTranslateBtn);
+      }
 
-    shell.actions.appendChild(shell.closeBtn);
+      shell.actions.appendChild(shell.closeBtn);
 
-    // Base-form or prefix match badge
-    if (primary.matchedForm) {
-      const badge = document.createElement("div");
-      badge.className = "pt-dict-badge-note";
-      badge.textContent = labels.baseFormOf(cleanQuery);
-      shell.body.appendChild(badge);
-    } else if (primary.matchType === "prefix") {
-      const badge = document.createElement("div");
-      badge.className = "pt-dict-badge-note";
-      badge.textContent = labels.prefixMatchFor(cleanQuery);
-      shell.body.appendChild(badge);
-    }
+      // Rebuild body
+      shell.body.replaceChildren();
 
-    const allDefsForAi = [];
+      if (isEnJa && !hasBothEnDirections) {
+        const dirBadge = document.createElement("div");
+        dirBadge.className = "pt-dict-badge-note";
+        dirBadge.textContent = labels.dirEnJa;
+        shell.body.appendChild(dirBadge);
+      }
 
-    // Render entries (up to 4 to keep inline card compact)
-    entries.slice(0, 4).forEach((entry, entryIdx) => {
-      const entryDiv = document.createElement("div");
-      entryDiv.className = "pt-dict-entry";
+      // Base-form or prefix match badge
+      if (primary.matchedForm) {
+        const badge = document.createElement("div");
+        badge.className = "pt-dict-badge-note";
+        badge.textContent = labels.baseFormOf(cleanQuery);
+        shell.body.appendChild(badge);
+      } else if (primary.matchType === "prefix") {
+        const badge = document.createElement("div");
+        badge.className = "pt-dict-badge-note";
+        badge.textContent = labels.prefixMatchFor(cleanQuery);
+        shell.body.appendChild(badge);
+      }
 
-      if (entryIdx > 0) {
-        const sub = document.createElement("div");
-        sub.className = "pt-dict-entry-subhead";
-        const wSpan = document.createElement("strong");
-        wSpan.textContent = entry.word;
-        sub.appendChild(wSpan);
-        if (entry.reading && entry.reading !== entry.word) {
-          const rSpan = document.createElement("span");
-          rSpan.className = "pt-dict-pop-reading";
-          rSpan.textContent = `[${entry.reading}]`;
-          sub.appendChild(rSpan);
-        }
-        if (Array.isArray(entry.pos)) {
-          for (const p of entry.pos.slice(0, 2)) {
-            const pSpan = document.createElement("span");
-            pSpan.className = "pt-dict-pop-pos";
-            pSpan.textContent = p;
-            sub.appendChild(pSpan);
+      const allDefsForAi = [];
+      const maxEntries = isEnJa ? 6 : 4;
+
+      activeEntries.slice(0, maxEntries).forEach((entry, entryIdx) => {
+        const entryDiv = document.createElement("div");
+        entryDiv.className = "pt-dict-entry";
+
+        if (isEnJa) {
+          const jaHead = document.createElement("div");
+          jaHead.className = "pt-dict-ja-head";
+
+          const jaMain = document.createElement("div");
+          jaMain.className = "pt-dict-ja-head-main";
+
+          const wSpan = document.createElement("span");
+          wSpan.className = "pt-dict-ja-word";
+          wSpan.textContent = entry.word;
+          jaMain.appendChild(wSpan);
+
+          if (entry.reading && entry.reading !== entry.word) {
+            const rSpan = document.createElement("span");
+            rSpan.className = "pt-dict-pop-reading";
+            rSpan.textContent = `[${entry.reading}]`;
+            jaMain.appendChild(rSpan);
           }
-        }
-        entryDiv.appendChild(sub);
-      }
 
-      (entry.senses || []).slice(0, 4).forEach((sense, sIdx) => {
-        const senseRow = document.createElement("div");
-        senseRow.className = "pt-dict-sense";
-
-        const numEl = document.createElement("span");
-        numEl.className = "pt-dict-sense-num";
-        numEl.textContent = `${sIdx + 1}.`;
-        senseRow.appendChild(numEl);
-
-        const contentCol = document.createElement("div");
-        contentCol.className = "pt-dict-sense-content";
-
-        const defText = sense.definition || (Array.isArray(sense.glosses) ? sense.glosses.join(", ") : "");
-        if (defText) {
-          allDefsForAi.push(defText);
-          const defDiv = document.createElement("div");
-          defDiv.textContent = defText;
-          contentCol.appendChild(defDiv);
-        }
-
-        if (Array.isArray(sense.examples) && sense.examples.length > 0) {
-          const exDiv = document.createElement("div");
-          exDiv.className = "pt-dict-example";
-          exDiv.textContent = `"${sense.examples[0]}"`;
-          contentCol.appendChild(exDiv);
-        }
-
-        if (Array.isArray(sense.synonyms) && sense.synonyms.length > 0) {
-          const synWrap = document.createElement("div");
-          synWrap.className = "pt-dict-synonyms";
-
-          const synLabel = document.createElement("span");
-          synLabel.className = "pt-dict-syn-label";
-          synLabel.textContent = `${labels.synonyms}:`;
-          synWrap.appendChild(synLabel);
-
-          for (const syn of sense.synonyms.slice(0, 5)) {
-            const chip = document.createElement("button");
-            chip.type = "button";
-            chip.className = "pt-dict-syn-chip";
-            chip.textContent = syn;
-            chip.addEventListener("click", () => {
-              performLookup(syn, {
-                context,
-                htmlLang,
-                anchorRect: anchorRect || lastPopoverAnchorRect
-              });
-            });
-            synWrap.appendChild(chip);
+          if (Array.isArray(entry.pos)) {
+            for (const p of entry.pos.slice(0, 3)) {
+              const pSpan = document.createElement("span");
+              pSpan.className = "pt-dict-pop-pos";
+              pSpan.textContent = p;
+              jaMain.appendChild(pSpan);
+            }
           }
-          contentCol.appendChild(synWrap);
-        }
 
-        senseRow.appendChild(contentCol);
-        entryDiv.appendChild(senseRow);
-      });
-
-      shell.body.appendChild(entryDiv);
-    });
-
-    // Optional AI Context Explanation controls (with inline model selector & Free/All filter)
-    if (currentSettings.aiEnabled) {
-      let activeExplainModel = currentSettings.aiModel || (currentSettings.aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
-      let explainTierMode = currentSettings.modelTierFilter === "free" ? "free" : "all";
-      let hasRunExplain = false;
-
-      const aiSection = document.createElement("div");
-      aiSection.style.display = "flex";
-      aiSection.style.flexDirection = "column";
-      aiSection.style.gap = "6px";
-
-      const explainModelRow = document.createElement("div");
-      explainModelRow.style.display = "flex";
-      explainModelRow.style.alignItems = "center";
-      explainModelRow.style.gap = "6px";
-
-      const explainModelSelect = document.createElement("select");
-      explainModelSelect.className = "pt-dict-model-select";
-      explainModelSelect.setAttribute("aria-label", labels.explainModelSelectLabel);
-      explainModelRow.appendChild(explainModelSelect);
-
-      const explainTierBtn = document.createElement("button");
-      explainTierBtn.type = "button";
-      explainTierBtn.className = "pt-dict-tier-pill";
-      explainTierBtn.title = labels.tierToggleTitle;
-      explainModelRow.appendChild(explainTierBtn);
-
-      function syncExplainTierUI() {
-        const isFree = explainTierMode === "free";
-        explainTierBtn.textContent = isFree ? labels.tierFree : labels.tierAll;
-        explainTierBtn.classList.toggle("is-free", isFree);
-        explainTierBtn.setAttribute("aria-pressed", String(isFree));
-      }
-
-      function populateExplainModelSelect() {
-        explainModelSelect.replaceChildren();
-        const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
-        const filtered = explainTierMode === "free"
-          ? available.filter((m) => m && m.tier === "free")
-          : available;
-
-        let hasActive = false;
-        for (const m of filtered) {
-          const opt = document.createElement("option");
-          opt.value = m.id;
-          const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
-          const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
-          opt.textContent = `[${badge}] ${label}`;
-          if (m.id === activeExplainModel) hasActive = true;
-          explainModelSelect.appendChild(opt);
-        }
-
-        if (!hasActive && activeExplainModel) {
-          const currentOpt = document.createElement("option");
-          currentOpt.value = activeExplainModel;
-          currentOpt.textContent = activeExplainModel;
-          explainModelSelect.insertBefore(currentOpt, explainModelSelect.firstChild);
-        }
-        explainModelSelect.value = activeExplainModel;
-      }
-
-      syncExplainTierUI();
-      populateExplainModelSelect();
-
-      const aiBtn = document.createElement("button");
-      aiBtn.type = "button";
-      aiBtn.className = "pt-dict-ai-btn";
-      aiBtn.appendChild(createSparklesIcon());
-      const aiBtnText = document.createElement("span");
-      aiBtnText.textContent = labels.aiExplain;
-      aiBtn.appendChild(aiBtnText);
-
-      const aiResultBox = document.createElement("div");
-      aiResultBox.className = "pt-dict-ai-box";
-      aiResultBox.style.display = "none";
-
-      async function runAiExplain(modelId) {
-        hasRunExplain = true;
-        aiBtn.style.display = "inline-flex";
-        aiBtn.disabled = true;
-        aiBtnText.textContent = labels.aiExplaining;
-        try {
-          const aiResp = await new Promise((resolve, reject) => {
-            chrome.runtime.sendMessage(
-              {
-                type: "DICT_AI_EXPLAIN",
-                params: {
-                  word: primary.word,
-                  language: detectedLang,
-                  contextSentence: context,
-                  definitions: allDefsForAi,
-                  modelOverride: modelId
-                }
-              },
-              (resp) => {
-                if (chrome.runtime?.lastError) {
-                  reject(new Error(chrome.runtime.lastError.message));
-                  return;
-                }
-                resolve(resp);
-              }
-            );
+          const jaTtsBtn = document.createElement("button");
+          jaTtsBtn.type = "button";
+          jaTtsBtn.className = "pt-dict-icon-btn";
+          jaTtsBtn.title = labels.pronounceJa;
+          jaTtsBtn.setAttribute("aria-label", labels.pronounceJa);
+          jaTtsBtn.appendChild(createSpeakerIcon());
+          jaTtsBtn.addEventListener("click", () => {
+            speakWord(entry.reading || entry.word, "ja");
           });
 
-          if (!shell.card.isConnected) return;
-
-          if (aiResp?.success && aiResp.result?.text) {
-            aiResultBox.replaceChildren();
-
-            const titleDiv = document.createElement("div");
-            titleDiv.className = "pt-dict-ai-title";
-            titleDiv.appendChild(createSparklesIcon());
-            const titleSpan = document.createElement("span");
-            const metaParts = [aiResp.result.provider, aiResp.result.model].filter(Boolean);
-            titleSpan.textContent = `${labels.aiTitle} (${metaParts.join(" · ")})`;
-            titleDiv.appendChild(titleSpan);
-            aiResultBox.appendChild(titleDiv);
-
-            const contentDiv = document.createElement("div");
-            contentDiv.textContent = aiResp.result.text;
-            aiResultBox.appendChild(contentDiv);
-
-            aiResultBox.style.display = "flex";
-            aiBtn.style.display = "none";
-            positionPopover(shell.card, anchorRect);
-          } else {
-            aiBtn.disabled = false;
-            aiBtnText.textContent = aiResp?.error || labels.aiFailed;
+          jaHead.appendChild(jaMain);
+          jaHead.appendChild(jaTtsBtn);
+          entryDiv.appendChild(jaHead);
+        } else if (entryIdx > 0) {
+          const sub = document.createElement("div");
+          sub.className = "pt-dict-entry-subhead";
+          const wSpan = document.createElement("strong");
+          wSpan.textContent = entry.word;
+          sub.appendChild(wSpan);
+          if (entry.reading && entry.reading !== entry.word) {
+            const rSpan = document.createElement("span");
+            rSpan.className = "pt-dict-pop-reading";
+            rSpan.textContent = `[${entry.reading}]`;
+            sub.appendChild(rSpan);
           }
-        } catch (err) {
-          aiBtn.disabled = false;
-          aiBtnText.textContent = err?.message || labels.aiFailed;
+          if (Array.isArray(entry.pos)) {
+            for (const p of entry.pos.slice(0, 2)) {
+              const pSpan = document.createElement("span");
+              pSpan.className = "pt-dict-pop-pos";
+              pSpan.textContent = p;
+              sub.appendChild(pSpan);
+            }
+          }
+          entryDiv.appendChild(sub);
         }
-      }
 
-      explainTierBtn.addEventListener("click", () => {
-        explainTierMode = explainTierMode === "free" ? "all" : "free";
+        (entry.senses || []).slice(0, 4).forEach((sense, sIdx) => {
+          const senseRow = document.createElement("div");
+          senseRow.className = "pt-dict-sense";
+
+          const numEl = document.createElement("span");
+          numEl.className = "pt-dict-sense-num";
+          numEl.textContent = `${sIdx + 1}.`;
+          senseRow.appendChild(numEl);
+
+          const contentCol = document.createElement("div");
+          contentCol.className = "pt-dict-sense-content";
+
+          const defText = sense.definition || (Array.isArray(sense.glosses) ? sense.glosses.join(", ") : "");
+          if (defText) {
+            allDefsForAi.push(
+              isEnJa
+                ? `${entry.word}${entry.reading && entry.reading !== entry.word ? ` [${entry.reading}]` : ""}: ${defText}`
+                : defText
+            );
+            const defDiv = document.createElement("div");
+            defDiv.textContent = defText;
+            contentCol.appendChild(defDiv);
+          }
+
+          if (Array.isArray(sense.examples) && sense.examples.length > 0) {
+            const exDiv = document.createElement("div");
+            exDiv.className = "pt-dict-example";
+            exDiv.textContent = `"${sense.examples[0]}"`;
+            contentCol.appendChild(exDiv);
+          }
+
+          if (Array.isArray(sense.synonyms) && sense.synonyms.length > 0) {
+            const synWrap = document.createElement("div");
+            synWrap.className = "pt-dict-synonyms";
+
+            const synLabel = document.createElement("span");
+            synLabel.className = "pt-dict-syn-label";
+            synLabel.textContent = `${labels.synonyms}:`;
+            synWrap.appendChild(synLabel);
+
+            for (const syn of sense.synonyms.slice(0, 5)) {
+              const chip = document.createElement("button");
+              chip.type = "button";
+              chip.className = "pt-dict-syn-chip";
+              chip.textContent = syn;
+              chip.addEventListener("click", () => {
+                performLookup(syn, {
+                  context,
+                  htmlLang,
+                  anchorRect: anchorRect || lastPopoverAnchorRect
+                });
+              });
+              synWrap.appendChild(chip);
+            }
+            contentCol.appendChild(synWrap);
+          }
+
+          senseRow.appendChild(contentCol);
+          entryDiv.appendChild(senseRow);
+        });
+
+        shell.body.appendChild(entryDiv);
+      });
+
+      // Optional AI Context Explanation controls (with inline model selector & Free/All filter)
+      if (currentSettings.aiEnabled) {
+        let activeExplainModel = currentSettings.aiModel || (currentSettings.aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
+        let explainTierMode = currentSettings.modelTierFilter === "free" ? "free" : "all";
+        let hasRunExplain = false;
+
+        const aiSection = document.createElement("div");
+        aiSection.style.display = "flex";
+        aiSection.style.flexDirection = "column";
+        aiSection.style.gap = "6px";
+
+        const explainModelRow = document.createElement("div");
+        explainModelRow.style.display = "flex";
+        explainModelRow.style.alignItems = "center";
+        explainModelRow.style.gap = "6px";
+
+        const explainModelSelect = document.createElement("select");
+        explainModelSelect.className = "pt-dict-model-select";
+        explainModelSelect.setAttribute("aria-label", labels.explainModelSelectLabel);
+        explainModelRow.appendChild(explainModelSelect);
+
+        const explainTierBtn = document.createElement("button");
+        explainTierBtn.type = "button";
+        explainTierBtn.className = "pt-dict-tier-pill";
+        explainTierBtn.title = labels.tierToggleTitle;
+        explainModelRow.appendChild(explainTierBtn);
+
+        function syncExplainTierUI() {
+          const isFree = explainTierMode === "free";
+          explainTierBtn.textContent = isFree ? labels.tierFree : labels.tierAll;
+          explainTierBtn.classList.toggle("is-free", isFree);
+          explainTierBtn.setAttribute("aria-pressed", String(isFree));
+        }
+
+        function populateExplainModelSelect() {
+          explainModelSelect.replaceChildren();
+          const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
+          const filtered = explainTierMode === "free"
+            ? available.filter((m) => m && m.tier === "free")
+            : available;
+
+          let hasActive = false;
+          for (const m of filtered) {
+            const opt = document.createElement("option");
+            opt.value = m.id;
+            const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
+            const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+            opt.textContent = `[${badge}] ${label}`;
+            if (m.id === activeExplainModel) hasActive = true;
+            explainModelSelect.appendChild(opt);
+          }
+
+          if (!hasActive && activeExplainModel) {
+            const currentOpt = document.createElement("option");
+            currentOpt.value = activeExplainModel;
+            currentOpt.textContent = activeExplainModel;
+            explainModelSelect.insertBefore(currentOpt, explainModelSelect.firstChild);
+          }
+          explainModelSelect.value = activeExplainModel;
+        }
+
         syncExplainTierUI();
         populateExplainModelSelect();
-      });
 
-      explainModelSelect.addEventListener("change", () => {
-        const nextModel = explainModelSelect.value;
-        if (!nextModel) return;
-        activeExplainModel = nextModel;
-        currentSettings.aiModel = nextModel;
-        if (typeof chrome !== "undefined" && chrome.storage?.local?.get && chrome.storage?.local?.set) {
-          chrome.storage.local.get([SETTINGS_KEY], (stored) => {
-            const existing = (stored && typeof stored[SETTINGS_KEY] === "object" && stored[SETTINGS_KEY]) || {};
-            chrome.storage.local.set({ [SETTINGS_KEY]: { ...existing, aiModel: nextModel } });
-          });
+        const aiBtn = document.createElement("button");
+        aiBtn.type = "button";
+        aiBtn.className = "pt-dict-ai-btn";
+        aiBtn.appendChild(createSparklesIcon());
+        const aiBtnText = document.createElement("span");
+        aiBtnText.textContent = labels.aiExplain;
+        aiBtn.appendChild(aiBtnText);
+
+        const aiResultBox = document.createElement("div");
+        aiResultBox.className = "pt-dict-ai-box";
+        aiResultBox.style.display = "none";
+
+        async function runAiExplain(modelId) {
+          hasRunExplain = true;
+          aiBtn.style.display = "inline-flex";
+          aiBtn.disabled = true;
+          aiBtnText.textContent = labels.aiExplaining;
+          try {
+            const aiResp = await new Promise((resolve, reject) => {
+              chrome.runtime.sendMessage(
+                {
+                  type: "DICT_AI_EXPLAIN",
+                  params: {
+                    word: headerQueryWord,
+                    language: isEnJa ? "en" : detectedLang,
+                    contextSentence: context,
+                    definitions: allDefsForAi,
+                    modelOverride: modelId
+                  }
+                },
+                (resp) => {
+                  if (chrome.runtime?.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                    return;
+                  }
+                  resolve(resp);
+                }
+              );
+            });
+
+            if (!shell.card.isConnected) return;
+
+            if (aiResp?.success && aiResp.result?.text) {
+              aiResultBox.replaceChildren();
+
+              const titleDiv = document.createElement("div");
+              titleDiv.className = "pt-dict-ai-title";
+              titleDiv.appendChild(createSparklesIcon());
+              const titleSpan = document.createElement("span");
+              const metaParts = [aiResp.result.provider, aiResp.result.model].filter(Boolean);
+              titleSpan.textContent = `${labels.aiTitle} (${metaParts.join(" · ")})`;
+              titleDiv.appendChild(titleSpan);
+              aiResultBox.appendChild(titleDiv);
+
+              const contentDiv = document.createElement("div");
+              contentDiv.textContent = aiResp.result.text;
+              aiResultBox.appendChild(contentDiv);
+
+              aiResultBox.style.display = "flex";
+              aiBtn.style.display = "none";
+              positionPopover(shell.card, anchorRect);
+            } else {
+              aiBtn.disabled = false;
+              aiBtnText.textContent = aiResp?.error || labels.aiFailed;
+            }
+          } catch (err) {
+            aiBtn.disabled = false;
+            aiBtnText.textContent = err?.message || labels.aiFailed;
+          }
         }
-        if (hasRunExplain) {
-          runAiExplain(nextModel);
-        }
-      });
 
-      aiBtn.addEventListener("click", () => {
-        runAiExplain(activeExplainModel);
-      });
+        explainTierBtn.addEventListener("click", () => {
+          explainTierMode = explainTierMode === "free" ? "all" : "free";
+          syncExplainTierUI();
+          populateExplainModelSelect();
+        });
 
-      aiSection.appendChild(explainModelRow);
-      aiSection.appendChild(aiBtn);
-      aiSection.appendChild(aiResultBox);
-      shell.body.appendChild(aiSection);
+        explainModelSelect.addEventListener("change", () => {
+          const nextModel = explainModelSelect.value;
+          if (!nextModel) return;
+          activeExplainModel = nextModel;
+          currentSettings.aiModel = nextModel;
+          if (typeof chrome !== "undefined" && chrome.storage?.local?.get && chrome.storage?.local?.set) {
+            chrome.storage.local.get([SETTINGS_KEY], (stored) => {
+              const existing = (stored && typeof stored[SETTINGS_KEY] === "object" && stored[SETTINGS_KEY]) || {};
+              chrome.storage.local.set({ [SETTINGS_KEY]: { ...existing, aiModel: nextModel } });
+            });
+          }
+          if (hasRunExplain) {
+            runAiExplain(nextModel);
+          }
+        });
+
+        aiBtn.addEventListener("click", () => {
+          runAiExplain(activeExplainModel);
+        });
+
+        aiSection.appendChild(explainModelRow);
+        aiSection.appendChild(aiBtn);
+        aiSection.appendChild(aiResultBox);
+        shell.body.appendChild(aiSection);
+      }
+
+      const activePackInfo = isEnJa
+        ? (res.jaPackInfo || res.packInfo)
+        : (mode === "en-en" ? (res.enPackInfo || res.packInfo) : res.packInfo);
+
+      if (activePackInfo?.name) {
+        const attr = document.createElement("div");
+        attr.className = "pt-dict-attribution";
+        attr.textContent = `${activePackInfo.name}${activePackInfo.license ? ` · ${activePackInfo.license}` : ""}`;
+        shell.body.appendChild(attr);
+      }
+
+      positionPopover(shell.card, anchorRect);
     }
 
-    if (res.packInfo?.name) {
-      const attr = document.createElement("div");
-      attr.className = "pt-dict-attribution";
-      attr.textContent = `${res.packInfo.name}${res.packInfo.license ? ` · ${res.packInfo.license}` : ""}`;
-      shell.body.appendChild(attr);
+    if (enJaPill && enEnPill) {
+      enJaPill.addEventListener("click", () => {
+        if (activeMode !== "en-ja") renderLookupMode("en-ja");
+      });
+      enEnPill.addEventListener("click", () => {
+        if (activeMode !== "en-en") renderLookupMode("en-en");
+      });
     }
 
-    positionPopover(shell.card, anchorRect);
+    renderLookupMode(activeMode);
   }
 
   async function performTranslate(text, { targetLang, context = "", anchorRect = null } = {}) {

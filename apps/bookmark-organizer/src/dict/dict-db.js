@@ -36,8 +36,10 @@ export async function computeStringSha256(str) {
 }
 
 let cachedDb = null;
+const reverseIndexInFlight = new Map();
 
 export function closeDictDb() {
+  reverseIndexInFlight.clear();
   if (cachedDb) {
     try {
       cachedDb.close();
@@ -100,7 +102,63 @@ export function openDictDb() {
   });
 }
 
-export function buildLookupKeys(entry) {
+const MAX_REVERSE_KEYS_PER_ENTRY = 30;
+const MAX_REVERSE_GLOSS_WORDS = 4;
+const MAX_REVERSE_GLOSS_CHARS = 40;
+
+function normalizeReverseGloss(rawGloss) {
+  if (typeof rawGloss !== "string") return "";
+  let cleaned = rawGloss;
+  let prev;
+  do {
+    prev = cleaned;
+    cleaned = cleaned.replace(/\([^()]*\)/g, " ");
+  } while (cleaned !== prev);
+  return cleaned
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[!?.,]+$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Extract normalized English reverse lookup keys ("en:<gloss>") from a JA->EN entry.
+ */
+export function extractEnglishReverseKeys(entry) {
+  if (!entry || !Array.isArray(entry.senses)) return [];
+  const keys = new Set();
+
+  const addKey = (k) => {
+    if (keys.size < MAX_REVERSE_KEYS_PER_ENTRY && k) {
+      keys.add(k);
+    }
+  };
+
+  for (const sense of entry.senses) {
+    if (!sense || !Array.isArray(sense.glosses)) continue;
+    for (const rawGloss of sense.glosses) {
+      const cleaned = normalizeReverseGloss(rawGloss);
+      if (!cleaned) continue;
+      if (cleaned.length > MAX_REVERSE_GLOSS_CHARS) continue;
+      if (cleaned.split(/\s+/).length > MAX_REVERSE_GLOSS_WORDS) continue;
+
+      addKey(`en:${cleaned}`);
+      if (cleaned.startsWith("to ")) {
+        const bare = cleaned.slice(3).trim();
+        if (bare) {
+          addKey(`en:${bare}`);
+        }
+      }
+      if (keys.size >= MAX_REVERSE_KEYS_PER_ENTRY) break;
+    }
+    if (keys.size >= MAX_REVERSE_KEYS_PER_ENTRY) break;
+  }
+
+  return Array.from(keys);
+}
+
+export function buildLookupKeys(entry, language = null) {
   const keys = new Set();
   if (entry.word) keys.add(entry.word.toLowerCase());
   if (entry.reading) keys.add(entry.reading.toLowerCase());
@@ -112,6 +170,12 @@ export function buildLookupKeys(entry) {
   if (Array.isArray(entry.altReadings)) {
     for (const r of entry.altReadings) {
       if (r) keys.add(r.toLowerCase());
+    }
+  }
+  const resolvedLang = language || entry.language;
+  if (resolvedLang === "ja" || entry.packId === "ja_jmdict") {
+    for (const revKey of extractEnglishReverseKeys(entry)) {
+      keys.add(revKey);
     }
   }
   return Array.from(keys);
@@ -290,7 +354,7 @@ export async function installPackFromChunks(packMeta, chunkLoader, { onProgress 
               packId,
               version: stagingVersion,
               language: packMeta.language,
-              lookupKeys: buildLookupKeys(rawEntry)
+              lookupKeys: buildLookupKeys(rawEntry, packMeta.language)
             };
             store.put(stagedEntry);
           }
@@ -328,6 +392,7 @@ export async function installPackFromChunks(packMeta, chunkLoader, { onProgress 
         license: packMeta.license || "",
         attribution: packMeta.attribution || "",
         entryCount: stagedCount,
+        reverseIndexed: packMeta.language === "ja",
         installedAt: Date.now()
       });
       tx.oncomplete = () => resolve();
@@ -391,7 +456,7 @@ export async function installPack(packData, { rawText = "", expectedChecksum = "
             packId,
             version: stagingVersion,
             language: packData.language,
-            lookupKeys: buildLookupKeys(rawEntry)
+            lookupKeys: buildLookupKeys(rawEntry, packData.language)
           };
           store.put(entry);
         }
@@ -421,6 +486,7 @@ export async function installPack(packData, { rawText = "", expectedChecksum = "
         license: packData.license || "",
         attribution: packData.attribution || "",
         entryCount: total,
+        reverseIndexed: packData.language === "ja",
         installedAt: Date.now()
       };
       store.put(meta);
@@ -848,6 +914,242 @@ export async function lookupWord(rawWord, { lang = null, limit = 10, allowPrefix
   // 3. Prefix suggestion fallback
   if (allowPrefix && word.length >= 2) {
     return await queryLookupKeysPrefix(index, word, activeVersionMap, packLangMap, lang, limit);
+  }
+
+  return [];
+}
+
+/**
+ * Upgrade a legacy JA->EN pack installation in-place to populate "en:" reverse lookupKeys.
+ */
+export async function ensureReverseIndexForPack(packId = "ja_jmdict") {
+  if (!packId) return { updated: false, count: 0 };
+  if (reverseIndexInFlight.has(packId)) {
+    return reverseIndexInFlight.get(packId);
+  }
+
+  const task = (async () => {
+    const db = await openDictDb();
+    const packMeta = await getPackMeta(packId);
+    if (!packMeta || packMeta.reverseIndexed === true) {
+      return { updated: false, count: 0 };
+    }
+
+    const lang = packMeta.language || (packId === "ja_jmdict" ? "ja" : null);
+    if (lang !== "ja") {
+      return { updated: false, count: 0 };
+    }
+
+    const allKeys = await new Promise((resolve, reject) => {
+      const tx = db.transaction(DICT_STORES.ENTRIES, "readonly");
+      const store = tx.objectStore(DICT_STORES.ENTRIES);
+      const index = store.index("packId");
+      const req = index.getAllKeys(IDBKeyRange.only(packId));
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+
+    const activeVersion = packMeta.activeVersion || null;
+    const batchSize = 1000;
+    let updatedCount = 0;
+
+    for (let i = 0; i < allKeys.length; i += batchSize) {
+      const batchKeys = allKeys.slice(i, i + batchSize);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DICT_STORES.ENTRIES, "readwrite");
+        const store = tx.objectStore(DICT_STORES.ENTRIES);
+
+        for (const key of batchKeys) {
+          const getReq = store.get(key);
+          getReq.onsuccess = () => {
+            const entry = getReq.result;
+            if (!entry) return;
+            if (activeVersion && entry.version !== activeVersion) return;
+            const nextLookupKeys = buildLookupKeys(entry, lang);
+            store.put({
+              ...entry,
+              language: entry.language || lang,
+              lookupKeys: nextLookupKeys
+            });
+            updatedCount++;
+          };
+        }
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("Reverse index batch transaction aborted"));
+      });
+    }
+
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(DICT_STORES.PACKS, "readwrite");
+      const store = tx.objectStore(DICT_STORES.PACKS);
+      const getReq = store.get(packId);
+      getReq.onsuccess = () => {
+        const latestMeta = getReq.result;
+        if (latestMeta) {
+          store.put({
+            ...latestMeta,
+            reverseIndexed: true
+          });
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+
+    return { updated: true, count: updatedCount };
+  })();
+
+  reverseIndexInFlight.set(packId, task);
+  try {
+    return await task;
+  } finally {
+    reverseIndexInFlight.delete(packId);
+  }
+}
+
+function getReverseGlossScore(entry, targetLower) {
+  if (!entry || !Array.isArray(entry.senses)) return 2;
+  let best = 2;
+  for (const sense of entry.senses) {
+    if (!sense || !Array.isArray(sense.glosses)) continue;
+    for (const rawGloss of sense.glosses) {
+      const cleaned = normalizeReverseGloss(rawGloss);
+      if (!cleaned) continue;
+      if (cleaned === targetLower) return 0;
+      if (cleaned === `to ${targetLower}` && best > 1) best = 1;
+    }
+  }
+  return best;
+}
+
+function sortReverseEntries(entries, targetLower) {
+  return entries.sort((a, b) => {
+    const commonDiff = (b.common ? 1 : 0) - (a.common ? 1 : 0);
+    if (commonDiff !== 0) return commonDiff;
+    const exactDiff = getReverseGlossScore(a, targetLower) - getReverseGlossScore(b, targetLower);
+    if (exactDiff !== 0) return exactDiff;
+    return (a.word || "").length - (b.word || "").length;
+  });
+}
+
+function filterActiveJaEntries(results, activeVersionMap, packLangMap) {
+  const seenIds = new Set();
+  const deduped = [];
+  for (const r of results || []) {
+    if (!r || seenIds.has(r.id)) continue;
+    const activeVer = activeVersionMap.get(r.packId);
+    if (activeVer && r.version !== activeVer) continue;
+    const entryLang = r.language || packLangMap.get(r.packId);
+    if (entryLang !== "ja" && r.packId !== "ja_jmdict") continue;
+    seenIds.add(r.id);
+    deduped.push(r);
+  }
+  return deduped;
+}
+
+function queryReversePrefix(index, prefix, targetLower, activeVersionMap, packLangMap, limit) {
+  return new Promise((resolve, reject) => {
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+    const req = index.openCursor(range);
+    const seenIds = new Set();
+    const collected = [];
+    let scanned = 0;
+    const maxScan = Math.max(200, limit * 25);
+
+    req.onsuccess = (e) => {
+      const cursor = e.target.result;
+      if (!cursor || scanned >= maxScan) {
+        sortReverseEntries(collected, targetLower);
+        resolve(collected.slice(0, limit));
+        return;
+      }
+
+      scanned++;
+      const r = cursor.value;
+      const activeVer = activeVersionMap.get(r.packId);
+      const isActive = !activeVer || r.version === activeVer;
+      const entryLang = r.language || packLangMap.get(r.packId);
+      const isJa = entryLang === "ja" || r.packId === "ja_jmdict";
+
+      if (isActive && isJa && !seenIds.has(r.id)) {
+        seenIds.add(r.id);
+        collected.push({ ...r, matchType: "prefix", direction: "en-ja" });
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/**
+ * Reverse lookup: search English words/phrases against active Japanese JMdict packs ("en:" keys).
+ */
+export async function lookupEnglishToJapanese(rawWord, { limit = 10, allowPrefix = true } = {}) {
+  const word = (rawWord || "").trim().toLowerCase();
+  if (!word) return [];
+
+  const db = await openDictDb();
+  const installedPacks = await getInstalledPacks();
+  if (installedPacks.length === 0) return [];
+
+  const activeVersionMap = new Map();
+  const packLangMap = new Map();
+  let hasJaPack = false;
+  for (const p of installedPacks) {
+    if (p.activeVersion) {
+      activeVersionMap.set(p.packId, p.activeVersion);
+    }
+    if (p.language) {
+      packLangMap.set(p.packId, p.language);
+    }
+    if (p.language === "ja" || p.packId === "ja_jmdict") {
+      hasJaPack = true;
+    }
+  }
+  if (!hasJaPack) return [];
+
+  const tx = db.transaction(DICT_STORES.ENTRIES, "readonly");
+  const store = tx.objectStore(DICT_STORES.ENTRIES);
+  const index = store.index("lookupKeys");
+
+  // 1. Exact match on "en:" + word (and "en:to " + word)
+  const [bareRaw, toRaw] = await Promise.all([
+    queryLookupKeysExact(index, `en:${word}`),
+    queryLookupKeysExact(index, `en:to ${word}`)
+  ]);
+  const exactHits = filterActiveJaEntries([...bareRaw, ...toRaw], activeVersionMap, packLangMap);
+  if (exactHits.length > 0) {
+    sortReverseEntries(exactHits, word);
+    return exactHits.slice(0, limit).map((entry) => ({
+      ...entry,
+      direction: "en-ja"
+    }));
+  }
+
+  // 2. English lemmatization fallback
+  const candidates = generateLemmaCandidates(word, "en");
+  for (const candidate of candidates) {
+    const [candBareRaw, candToRaw] = await Promise.all([
+      queryLookupKeysExact(index, `en:${candidate}`),
+      queryLookupKeysExact(index, `en:to ${candidate}`)
+    ]);
+    const candHits = filterActiveJaEntries([...candBareRaw, ...candToRaw], activeVersionMap, packLangMap);
+    if (candHits.length > 0) {
+      sortReverseEntries(candHits, candidate);
+      return candHits.slice(0, limit).map((entry) => ({
+        ...entry,
+        matchedForm: candidate,
+        direction: "en-ja"
+      }));
+    }
+  }
+
+  // 3. Prefix fallback
+  if (allowPrefix && word.length >= 3) {
+    return await queryReversePrefix(index, `en:${word}`, word, activeVersionMap, packLangMap, limit);
   }
 
   return [];

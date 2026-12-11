@@ -55,7 +55,11 @@ import {
   installPackFromChunks,
   uninstallPack,
   getInstalledPacks,
+  getPackMeta,
   lookupWord,
+  lookupEnglishToJapanese,
+  extractEnglishReverseKeys,
+  ensureReverseIndexForPack,
   generateLemmaCandidates,
   getAiCache,
   setAiCache,
@@ -1242,6 +1246,220 @@ describe("Offline Dictionary Module (v0.4.0)", () => {
         );
       } finally {
         globalThis.fetch = originalFetch;
+      }
+    });
+  });
+
+  describe("11. Offline EN -> JA Reverse Dictionary (JMdict)", () => {
+    it("extractEnglishReverseKeys normalizes glosses, strips parentheticals and leading 'to ', and skips long sentences", () => {
+      const entry = {
+        id: "ja_rev_1",
+        word: "議論",
+        reading: "ぎろん",
+        senses: [
+          {
+            glosses: [
+              "to discuss",
+              "to argue (strongly)!",
+              "argument.",
+              "debate, ",
+              "(archaic)",
+              "this gloss has way too many words to be indexed",
+              "supercalifragilisticexpialidociouslongstringexceedingforty",
+              "to discuss"
+            ]
+          }
+        ]
+      };
+
+      const keys = extractEnglishReverseKeys(entry);
+      assert.deepEqual(keys, [
+        "en:to discuss",
+        "en:discuss",
+        "en:to argue",
+        "en:argue",
+        "en:argument",
+        "en:debate"
+      ]);
+
+      // WordNet entry (no glosses array) yields empty array
+      assert.deepEqual(extractEnglishReverseKeys({ word: "test", senses: [{ definition: "a trial" }] }), []);
+
+      // Caps at 30 unique reverse keys
+      const manyGlosses = Array.from({ length: 40 }, (_, i) => `term${i}`);
+      const capped = extractEnglishReverseKeys({ senses: [{ glosses: manyGlosses }] });
+      assert.equal(capped.length, 30);
+    });
+
+    it("lookupEnglishToJapanese resolves exact words, verb infinitives, inflected forms, prefix fallback, and sorts by common/exact/length", async () => {
+      const jaReversePack = {
+        ...SAMPLE_JA_PACK,
+        entries: [
+          ...SAMPLE_JA_PACK.entries,
+          { id: "ja_rev_obvious_long", word: "明らか", reading: "あきらか", pos: ["adj-na"], senses: [{ glosses: ["obvious", "clear"] }], common: true },
+          { id: "ja_rev_obvious_short", word: "明白", reading: "めいはく", pos: ["adj-na"], senses: [{ glosses: ["obvious", "evident"] }], common: true },
+          { id: "ja_rev_obvious_rare", word: "顕著", reading: "けんちょ", pos: ["adj-na"], senses: [{ glosses: ["obvious", "conspicuous"] }], common: false },
+          { id: "ja_rev_obvious_phrase", word: "自明の理", reading: "じめいのり", pos: ["n"], senses: [{ glosses: ["obvious fact"] }], common: true },
+          { id: "ja_rev_discuss", word: "議論する", reading: "ぎろんする", pos: ["vs"], senses: [{ glosses: ["to discuss", "to debate"] }], common: true }
+        ]
+      };
+
+      await installPack(jaReversePack);
+
+      const meta = await getPackMeta("ja_jmdict");
+      assert.equal(meta.reverseIndexed, true);
+
+      // Exact match sorting: common:true + exact single-word gloss + shorter Japanese word first
+      const obviousHits = await lookupEnglishToJapanese("obvious");
+      assert.ok(obviousHits.length >= 3);
+      assert.equal(obviousHits[0].word, "明白");
+      assert.equal(obviousHits[0].reading, "めいはく");
+      assert.equal(obviousHits[0].direction, "en-ja");
+      assert.equal(obviousHits[1].word, "明らか");
+      assert.equal(obviousHits[2].word, "顕著");
+
+      // Verb infinitive ("to discuss" -> searchable as "discuss")
+      const discussHits = await lookupEnglishToJapanese("discuss");
+      assert.equal(discussHits.length, 1);
+      assert.equal(discussHits[0].word, "議論する");
+      assert.equal(discussHits[0].direction, "en-ja");
+
+      // Inflected English word ("discussing" -> lemma "discuss")
+      const discussingHits = await lookupEnglishToJapanese("discussing");
+      assert.equal(discussingHits.length, 1);
+      assert.equal(discussingHits[0].word, "議論する");
+      assert.equal(discussingHits[0].matchedForm, "discuss");
+      assert.equal(discussingHits[0].direction, "en-ja");
+
+      // Prefix fallback ("obvious f" or "discus")
+      const prefixHits = await lookupEnglishToJapanese("discus");
+      assert.equal(prefixHits.length, 1);
+      assert.equal(prefixHits[0].word, "議論する");
+      assert.equal(prefixHits[0].matchType, "prefix");
+      assert.equal(prefixHits[0].direction, "en-ja");
+    });
+
+    it("searchDictionary returns both enJaEntries and enEnEntries, and works when ONLY ja_jmdict is installed", async () => {
+      const jaPack = {
+        ...SAMPLE_JA_PACK,
+        entries: [
+          ...SAMPLE_JA_PACK.entries,
+          { id: "ja_obvious", word: "明白", reading: "めいはく", pos: ["adj-na"], senses: [{ glosses: ["obvious", "clear"] }], common: true }
+        ]
+      };
+      const enPack = {
+        ...SAMPLE_EN_PACK,
+        entries: [
+          ...SAMPLE_EN_PACK.entries,
+          { id: "en_obvious", word: "obvious", pos: ["adjective"], senses: [{ definition: "easily perceived or understood; clear, self-evident" }] }
+        ]
+      };
+
+      await saveDictSettings({ enabled: true });
+
+      // 1. Neither pack installed -> packInstalled: false
+      const emptyRes = await searchDictionary("obvious");
+      assert.equal(emptyRes.packInstalled, false);
+
+      // 2. ONLY ja_jmdict installed -> succeeds with enJaEntries!
+      await installPack(jaPack);
+      const jaOnlyRes = await searchDictionary("obvious");
+      assert.equal(jaOnlyRes.packInstalled, true);
+      assert.equal(jaOnlyRes.detectedLang, "en");
+      assert.equal(jaOnlyRes.hasEnJa, true);
+      assert.equal(jaOnlyRes.hasEnEn, false);
+      assert.equal(jaOnlyRes.enEnEntries.length, 0);
+      assert.equal(jaOnlyRes.enJaEntries.length, 1);
+      assert.equal(jaOnlyRes.enJaEntries[0].word, "明白");
+      assert.equal(jaOnlyRes.entries[0].word, "明白");
+
+      // 3. Both ja_jmdict and en_wordnet installed -> returns both sets + backward-compatible entries
+      await installPack(enPack);
+      const bothRes = await searchDictionary("obvious");
+      assert.equal(bothRes.packInstalled, true);
+      assert.equal(bothRes.detectedLang, "en");
+      assert.equal(bothRes.hasEnJa, true);
+      assert.equal(bothRes.hasEnEn, true);
+      assert.equal(bothRes.enJaEntries[0].word, "明白");
+      assert.equal(bothRes.enJaEntries[0].direction, "en-ja");
+      assert.equal(bothRes.enEnEntries[0].word, "obvious");
+      assert.equal(bothRes.entries[0].word, "obvious");
+      assert.equal(bothRes.jaPackInfo.packId, "ja_jmdict");
+      assert.equal(bothRes.enPackInfo.packId, "en_wordnet");
+    });
+
+    it("ensureReverseIndexForPack upgrades a legacy ja_jmdict install in-place and searchDictionary runs it transparently", async () => {
+      const db = await openDictDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction([DICT_STORES.PACKS, DICT_STORES.ENTRIES], "readwrite");
+        tx.objectStore(DICT_STORES.PACKS).put({
+          packId: "ja_jmdict",
+          language: "ja",
+          name: "JMdict Legacy",
+          version: "1.0.0",
+          activeVersion: "v_legacy_1",
+          entryCount: 1
+          // reverseIndexed intentionally omitted
+        });
+        tx.objectStore(DICT_STORES.ENTRIES).put({
+          id: "ja_jmdict_v_legacy_1_1",
+          entryId: "1",
+          packId: "ja_jmdict",
+          version: "v_legacy_1",
+          language: "ja",
+          word: "明確",
+          reading: "めいかく",
+          pos: ["adj-na"],
+          senses: [{ glosses: ["explicit", "clear"] }],
+          common: true,
+          lookupKeys: ["明確", "めいかく"] // no "en:" reverse keys yet
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+
+      // Before upgrade, direct lookupEnglishToJapanese finds nothing
+      assert.equal((await lookupEnglishToJapanese("explicit")).length, 0);
+
+      // searchDictionary transparently runs ensureReverseIndexForPack("ja_jmdict")
+      await saveDictSettings({ enabled: true });
+      const res = await searchDictionary("explicit");
+      assert.equal(res.packInstalled, true);
+      assert.equal(res.hasEnJa, true);
+      assert.equal(res.enJaEntries[0].word, "明確");
+      assert.equal(res.enJaEntries[0].reading, "めいかく");
+
+      const upgradedMeta = await getPackMeta("ja_jmdict");
+      assert.equal(upgradedMeta.reverseIndexed, true);
+
+      // Subsequent call to ensureReverseIndexForPack is a safe no-op
+      const secondRun = await ensureReverseIndexForPack("ja_jmdict");
+      assert.deepEqual(secondRun, { updated: false, count: 0 });
+    });
+
+    it("dict-selection.js uses zero innerHTML and UI labels contain zero Chinese-only markers", async () => {
+      const appDir = path.resolve(__dirname, "..");
+      const selContent = fs.readFileSync(path.join(appDir, "src/content/dict-selection.js"), "utf8");
+      assert.equal(selContent.includes("innerHTML"), false, "dict-selection.js must never use innerHTML");
+      assert.ok(selContent.includes("EN → JA"));
+      assert.ok(selContent.includes("英和 (EN→JA)"));
+
+      const { getLanguage, setLanguage, t } = await import("../src/newtab/i18n.js");
+      const prevLang = getLanguage();
+      try {
+        setLanguage("en");
+        assert.equal(t("dictPackJaName"), "Japanese ↔ English (JMdict)");
+        assert.equal(t("dictPackEnName"), "English → English (WordNet)");
+        assert.match(t("dictPackJaDesc"), /Bidirectional JA→EN and EN→JA/);
+        assert.match(t("dictPackEnDesc"), /English definitions/);
+
+        setLanguage("ja");
+        assert.equal(t("dictPackJaName"), "和英・英和辞典 (JMdict)");
+        assert.equal(t("dictPackEnName"), "英英辞典 (WordNet)");
+        assert.match(t("dictPackJaDesc"), /和英.*英和/);
+        assert.match(t("dictPackEnDesc"), /英語の定義/);
+      } finally {
+        setLanguage(prevLang);
       }
     });
   });

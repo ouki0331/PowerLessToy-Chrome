@@ -183,12 +183,17 @@ const elements = {
   get dictModalDoneBtn() { return el("dictModalDoneBtn"); },
   get dictModalTitle() { return el("dictModalTitle"); },
   get dictMasterToggle() { return el("dictMasterToggle"); },
+  get dictPacksHeader() { return el("dictPacksHeader"); },
+  get dictPackJaTitle() { return el("dictPackJaTitle"); },
+  get dictPackJaDetails() { return el("dictPackJaDetails"); },
   get dictPackJaStatus() { return el("dictPackJaStatus"); },
   get dictPackJaProgress() { return el("dictPackJaProgress"); },
   get dictPackJaProgressFill() { return el("dictPackJaProgressFill"); },
   get dictPackJaProgressText() { return el("dictPackJaProgressText"); },
   get dictInstallJaBtn() { return el("dictInstallJaBtn"); },
   get dictUninstallJaBtn() { return el("dictUninstallJaBtn"); },
+  get dictPackEnTitle() { return el("dictPackEnTitle"); },
+  get dictPackEnDetails() { return el("dictPackEnDetails"); },
   get dictPackEnStatus() { return el("dictPackEnStatus"); },
   get dictPackEnProgress() { return el("dictPackEnProgress"); },
   get dictPackEnProgressFill() { return el("dictPackEnProgressFill"); },
@@ -471,6 +476,11 @@ function updateI18nLabels() {
   if (elements.currentLangLabel) elements.currentLangLabel.textContent = lang.toUpperCase();
   if (elements.dictSettingsBtnText) elements.dictSettingsBtnText.textContent = t("moreDictSettings");
   if (elements.dictModalTitle) elements.dictModalTitle.textContent = t("dictModalTitle");
+  if (elements.dictPacksHeader) elements.dictPacksHeader.textContent = t("dictPacksHeader");
+  if (elements.dictPackJaTitle) elements.dictPackJaTitle.textContent = t("dictPackJaName");
+  if (elements.dictPackJaDetails) elements.dictPackJaDetails.textContent = t("dictPackJaDesc");
+  if (elements.dictPackEnTitle) elements.dictPackEnTitle.textContent = t("dictPackEnName");
+  if (elements.dictPackEnDetails) elements.dictPackEnDetails.textContent = t("dictPackEnDesc");
   if (elements.dictLookupPrefsHeader) elements.dictLookupPrefsHeader.textContent = t("dictLookupPrefsHeader");
   if (elements.dictContextMenuToggleLabel) elements.dictContextMenuToggleLabel.textContent = t("dictContextMenuToggle");
   if (elements.dictContextMenuDesc) elements.dictContextMenuDesc.textContent = t("dictContextMenuDesc");
