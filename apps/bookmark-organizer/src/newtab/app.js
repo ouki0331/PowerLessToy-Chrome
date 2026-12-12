@@ -190,6 +190,9 @@ const elements = {
   get shortcutsBtn() { return el("shortcutsBtn"); },
   get shortcutsBtnIcon() { return el("shortcutsBtnIcon"); },
   get shortcutsBtnText() { return el("shortcutsBtnText"); },
+  get todoDrawerBtn() { return el("todoDrawerBtn"); },
+  get todoDrawerBtnIcon() { return el("todoDrawerBtnIcon"); },
+  get todoDrawerBtnText() { return el("todoDrawerBtnText"); },
   get dictSettingsBtn() { return el("dictSettingsBtn"); },
   get dictSettingsBtnIcon() { return el("dictSettingsBtnIcon"); },
   get dictSettingsBtnText() { return el("dictSettingsBtnText"); },
@@ -501,6 +504,7 @@ function initStaticIcons() {
 
   if (elements.moreMenuIcon) renderSvgIcon(elements.moreMenuIcon, SVG_ICONS.moreHorizontal);
   if (elements.shortcutsBtnIcon) renderSvgIcon(elements.shortcutsBtnIcon, SVG_ICONS.settings);
+  if (elements.todoDrawerBtnIcon) renderSvgIcon(elements.todoDrawerBtnIcon, SVG_ICONS.checkSquare);
   if (elements.dictSettingsBtnIcon) renderSvgIcon(elements.dictSettingsBtnIcon, SVG_ICONS.book);
   if (elements.dictModalCloseBtn?.querySelector(".icon-slot")) renderSvgIcon(elements.dictModalCloseBtn.querySelector(".icon-slot"), SVG_ICONS.close);
 
@@ -512,6 +516,7 @@ function updateI18nLabels() {
   const lang = getLanguage();
   const shortcutLabel = getPlatformSearchShortcutLabel();
   if (elements.currentLangLabel) elements.currentLangLabel.textContent = lang.toUpperCase();
+  if (elements.todoDrawerBtnText) elements.todoDrawerBtnText.textContent = t("moreTodoDrawer");
   if (elements.dictSettingsBtnText) elements.dictSettingsBtnText.textContent = t("moreDictSettings");
   if (elements.dictModalTitle) elements.dictModalTitle.textContent = t("dictModalTitle");
   if (elements.dictPacksHeader) elements.dictPacksHeader.textContent = t("dictPacksHeader");
@@ -736,6 +741,14 @@ function setupEventListeners() {
       chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
     } else {
       alert(t("searchShortcutNotice"));
+    }
+  });
+
+  // To-Do Drawer Button
+  elements.todoDrawerBtn?.addEventListener("click", () => {
+    closeMoreMenu();
+    if (typeof window !== "undefined" && window.__POWERLESS_TOY_TODO_DRAWER__?.open) {
+      window.__POWERLESS_TOY_TODO_DRAWER__.open();
     }
   });
 
@@ -5579,11 +5592,19 @@ async function handleUninstallPack(packId) {
   }
 }
 
+function renderDictMessageCard(listbox, message) {
+  listbox.replaceChildren();
+  const card = document.createElement("div");
+  card.className = "dict-result-card";
+  card.textContent = message;
+  listbox.appendChild(card);
+}
+
 async function renderDictionaryInSpotlight(query, reqId) {
   const listbox = elements.searchResultsListbox;
   if (!listbox) return;
 
-  listbox.innerHTML = "";
+  listbox.replaceChildren();
   listbox.style.display = "block";
   if (elements.searchEmptyState) elements.searchEmptyState.style.display = "none";
   if (elements.searchSectionLabel) elements.searchSectionLabel.textContent = "Dictionary";
@@ -5593,22 +5614,22 @@ async function renderDictionaryInSpotlight(query, reqId) {
     if (reqId !== searchRequestSeq) return;
 
     if (!res || !res.isEnabled) {
-      listbox.innerHTML = `<div class="dict-result-card">${res?.message || "Dictionary is disabled."}</div>`;
+      renderDictMessageCard(listbox, res?.message || "Dictionary is disabled.");
       return;
     }
 
     if (!res.supported || !res.packInstalled) {
-      listbox.innerHTML = `<div class="dict-result-card">${res.message}</div>`;
+      renderDictMessageCard(listbox, res.message || "");
       return;
     }
 
     const entries = res.entries || [];
     if (entries.length === 0) {
-      listbox.innerHTML = `<div class="dict-result-card">${t("dictNoDefinitionsFound")}</div>`;
+      renderDictMessageCard(listbox, t("dictNoDefinitionsFound"));
       return;
     }
 
-    listbox.innerHTML = "";
+    listbox.replaceChildren();
     for (const entry of entries) {
       const card = document.createElement("div");
       card.className = "dict-result-card";
@@ -5725,7 +5746,7 @@ async function renderDictionaryInSpotlight(query, reqId) {
       listbox.appendChild(card);
     }
   } catch (err) {
-    listbox.innerHTML = `<div class="dict-result-card">Dictionary lookup failed: ${err.message}</div>`;
+    renderDictMessageCard(listbox, `Dictionary lookup failed: ${err.message}`);
   }
 }
 

@@ -39,6 +39,18 @@ import {
   clearHistory
 } from "../dict/dict-service.js";
 import { DICT_MESSAGE_TYPES, DICT_SETTINGS_STORAGE_KEY } from "../dict/dict-constants.js";
+import {
+  TODO_MESSAGE_TYPES,
+  loadTodos,
+  addTodo,
+  toggleTodo,
+  toggleFocusTodo,
+  updateTodoText,
+  deleteTodo,
+  clearCompletedTodos,
+  loadTodoSettings,
+  saveTodoSettings
+} from "../todo/todo-store.js";
 
 const CONTEXT_MENU_ID = "dict-lookup-selection";
 const CONTEXT_MENU_TRANSLATE_ID = "dict-translate-selection";
@@ -627,6 +639,53 @@ export async function handleContextMenuLookup(info, tab) {
   });
 }
 
+/**
+ * Trigger or toggle the floating To-Do drawer on the given (or active) tab.
+ */
+export async function triggerTodoDrawerOnTab(targetTab = null, messageType = TODO_MESSAGE_TYPES.TOGGLE_DRAWER) {
+  if (typeof chrome === "undefined") {
+    return { triggered: false, reason: "no-chrome-api" };
+  }
+
+  let tab = targetTab;
+  if ((!tab || typeof tab.id !== "number") && typeof chrome.tabs?.query === "function") {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+    tab = Array.isArray(tabs) ? tabs[0] : null;
+  }
+
+  if (!tab || typeof tab.id !== "number" || tab.id < 0 || !tab.url || isRestrictedUrl(tab.url)) {
+    return { triggered: false, reason: "restricted" };
+  }
+
+  try {
+    const res = await chrome.tabs.sendMessage(tab.id, { type: messageType });
+    if (res?.success) {
+      return { triggered: true };
+    }
+  } catch {
+    // Content script not yet loaded; inject on normal web pages
+  }
+
+  if (isBookmarkOrganizerUrl(tab.url) || !chrome.scripting?.executeScript) {
+    return { triggered: false, reason: "unavailable" };
+  }
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ["src/content/todo-drawer.js"]
+    });
+    const retryRes = await chrome.tabs.sendMessage(tab.id, { type: messageType });
+    return { triggered: Boolean(retryRes?.success) };
+  } catch {
+    return { triggered: false, reason: "inject-failed" };
+  }
+}
+
+export async function handleToggleTodoDrawerCommand() {
+  return await triggerTodoDrawerOnTab(null, TODO_MESSAGE_TYPES.TOGGLE_DRAWER);
+}
+
 // Shortcut listener (Commands API)
 if (typeof chrome !== "undefined" && chrome.commands?.onCommand) {
   chrome.commands.onCommand.addListener((command) => {
@@ -637,6 +696,10 @@ if (typeof chrome !== "undefined" && chrome.commands?.onCommand) {
     } else if (command === "lookup-selection") {
       handleLookupSelectionCommand().catch((err) => {
         console.warn("[Bookmark Organizer] Error in lookup-selection handler:", err);
+      });
+    } else if (command === "toggle-todo-drawer") {
+      handleToggleTodoDrawerCommand().catch((err) => {
+        console.warn("[Bookmark Organizer] Error in toggle-todo-drawer handler:", err);
       });
     }
   });
@@ -760,6 +823,15 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     }
 
     if (message.type === "OPEN_SHORTCUTS_SETTINGS") {
+      const extBaseUrl = typeof chrome.runtime?.getURL === "function" ? chrome.runtime.getURL("") : "";
+      if (extBaseUrl.startsWith("moz-extension://")) {
+        sendResponse({
+          success: false,
+          isFirefox: true,
+          hint: "Open about:addons → Gear icon → Manage Extension Shortcuts"
+        });
+        return;
+      }
       chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
       sendResponse({ success: true });
       return;
@@ -993,6 +1065,142 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         try {
           await clearHistory();
           sendResponse({ success: true });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    // --- To-Do Drawer Endpoints (Isolated chrome.storage.local) ---
+    if (message.type === TODO_MESSAGE_TYPES.LOAD) {
+      (async () => {
+        try {
+          const todos = await loadTodos();
+          sendResponse({ success: true, todos });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.ADD) {
+      (async () => {
+        try {
+          const item = await addTodo(
+            message.item || {
+              text: message.text,
+              focus: message.focus,
+              sourceUrl: message.sourceUrl,
+              sourceTitle: message.sourceTitle
+            }
+          );
+          if (!item) {
+            sendResponse({ success: false, error: "Task text is required" });
+            return;
+          }
+          const todos = await loadTodos();
+          sendResponse({ success: true, item, todos });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.TOGGLE) {
+      (async () => {
+        try {
+          const item = await toggleTodo(message.id);
+          sendResponse({ success: Boolean(item), item });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.TOGGLE_FOCUS) {
+      (async () => {
+        try {
+          const item = await toggleFocusTodo(message.id);
+          sendResponse({ success: Boolean(item), item });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.UPDATE_TEXT) {
+      (async () => {
+        try {
+          const item = await updateTodoText(message.id, message.text);
+          sendResponse({ success: Boolean(item), item });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.DELETE) {
+      (async () => {
+        try {
+          const deleted = await deleteTodo(message.id);
+          sendResponse({ success: deleted, deleted });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.CLEAR_COMPLETED) {
+      (async () => {
+        try {
+          const res = await clearCompletedTodos();
+          sendResponse({ success: true, ...res });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.GET_SETTINGS) {
+      (async () => {
+        try {
+          const settings = await loadTodoSettings();
+          sendResponse({ success: true, settings });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.SAVE_SETTINGS) {
+      (async () => {
+        try {
+          const settings = await saveTodoSettings(message.settings);
+          sendResponse({ success: true, settings });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (
+      message.type === TODO_MESSAGE_TYPES.OPEN_DRAWER ||
+      message.type === TODO_MESSAGE_TYPES.TOGGLE_DRAWER
+    ) {
+      (async () => {
+        try {
+          const res = await triggerTodoDrawerOnTab(sender?.tab || null, message.type);
+          sendResponse({ success: Boolean(res?.triggered), ...res });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
         }

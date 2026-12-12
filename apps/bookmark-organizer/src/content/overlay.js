@@ -229,7 +229,13 @@
       dictExplainWithAiBtn: "Explain in Context with AI",
       dictAiExplaining: "Analyzing context with AI...",
       dictAiExplanationTitle: "AI Context Explanation (BYOK)",
-      dictNoDefinitionsFound: "No dictionary definitions found for this word."
+      dictNoDefinitionsFound: "No dictionary definitions found for this word.",
+      cmdTodoTitle: "Open To-Do Drawer",
+      cmdTodoDesc: "View tasks, Focus items, and activity log (Alt+Shift+T)",
+      todoAddTitle: (text) => `Add To-Do: "${text}"`,
+      todoAddDesc: "Press Enter to save locally · Prefix ! to mark Focus",
+      todoFocusBadge: "FOCUS",
+      todoAddedToast: "Task added!"
     },
     ja: {
       placeholderAll: "コマンドまたはブックマークを検索...",
@@ -282,7 +288,13 @@
       dictExplainWithAiBtn: "AI で文脈解説",
       dictAiExplaining: "AI で文脈を分析中...",
       dictAiExplanationTitle: "AI 文脈解説 (BYOK)",
-      dictNoDefinitionsFound: "この単語の辞書定義が見つかりませんでした。"
+      dictNoDefinitionsFound: "この単語の辞書定義が見つかりませんでした。",
+      cmdTodoTitle: "To-Do ドロワーを開く",
+      cmdTodoDesc: "タスク、フォーカス項目、アクティビティログを表示 (Alt+Shift+T)",
+      todoAddTitle: (text) => `タスクを追加: 「${text}」`,
+      todoAddDesc: "Enter でローカル保存 · 先頭に ! でフォーカス指定",
+      todoFocusBadge: "FOCUS",
+      todoAddedToast: "タスクを追加しました"
     }
   };
 
@@ -1070,7 +1082,7 @@
   `;
   shadow.appendChild(styleEl);
 
-  // Template Container
+  // Template Container (static HTML only; SVG icons are mounted via renderSvg below)
   const container = document.createElement("div");
   container.className = "pt-backdrop";
   container.innerHTML = `
@@ -1078,9 +1090,9 @@
       <!-- Search View -->
       <div id="searchView" style="display: flex; flex-direction: column; overflow: hidden; height: 100%;">
         <div class="pt-search-bar">
-          <span class="pt-search-icon">${ICONS.search}</span>
+          <span class="pt-search-icon" id="searchIconSlot"></span>
           <input type="text" id="searchInput" class="pt-search-input" autocomplete="off" spellcheck="false" />
-          <button type="button" id="clearBtn" class="pt-clear-btn" style="display: none;" aria-label="Clear">${ICONS.close}</button>
+          <button type="button" id="clearBtn" class="pt-clear-btn" style="display: none;" aria-label="Clear"></button>
         </div>
         <div class="pt-results-body" id="resultsBody" role="listbox"></div>
         <div class="pt-empty-state" id="emptyState" style="display: none;"></div>
@@ -1095,7 +1107,7 @@
       <div id="captureView" class="pt-capture-view" style="display: none;">
         <div class="pt-capture-header">
           <button type="button" id="captureBackBtn" class="pt-capture-back-btn">
-            ${ICONS.chevronDown}
+            <span id="captureBackIcon"></span>
             <span id="captureBackLabel"></span>
           </button>
           <span class="pt-capture-title-heading" id="captureHeading"></span>
@@ -1113,7 +1125,7 @@
           </div>
           <input type="url" id="captureUrlInput" class="pt-form-input" required />
           <div class="pt-url-clean-status" id="cleanStatus" style="display: none;">
-            ${ICONS.checkCircle}
+            <span id="cleanStatusIcon"></span>
             <span id="cleanStatusText"></span>
           </div>
         </div>
@@ -1127,9 +1139,7 @@
           <label class="pt-form-label" id="labelGroup"></label>
           <div class="pt-combobox-wrapper">
             <input type="text" id="captureGroupInput" class="pt-form-input pt-combobox-input" autocomplete="off" />
-            <button type="button" id="captureGroupToggleBtn" class="pt-combobox-toggle-btn" aria-label="Toggle group suggestions">
-              ${ICONS.chevronDown}
-            </button>
+            <button type="button" id="captureGroupToggleBtn" class="pt-combobox-toggle-btn" aria-label="Toggle group suggestions"></button>
             <input type="hidden" id="captureGroupId" value="" />
             <div id="groupSuggestions" class="pt-group-suggestions" style="display: none;"></div>
           </div>
@@ -1162,11 +1172,17 @@
       </div>
 
       <div id="toast" class="pt-toast" style="display: none;">
-        ${ICONS.checkCircle}
+        <span id="toastIcon"></span>
         <span id="toastText"></span>
       </div>
     </div>
   `;
+  renderSvg(container.querySelector("#searchIconSlot"), ICONS.search);
+  renderSvg(container.querySelector("#clearBtn"), ICONS.close);
+  renderSvg(container.querySelector("#captureBackIcon"), ICONS.chevronDown);
+  renderSvg(container.querySelector("#cleanStatusIcon"), ICONS.checkCircle);
+  renderSvg(container.querySelector("#captureGroupToggleBtn"), ICONS.chevronDown);
+  renderSvg(container.querySelector("#toastIcon"), ICONS.checkCircle);
   shadow.appendChild(container);
 
   // References inside shadow root
@@ -1213,6 +1229,66 @@
     toastText: container.querySelector("#toastText")
   };
 
+  function parseTodoCommandLocal(rawInput) {
+    const empty = { isTodoCommand: false, action: null, text: "", focus: false };
+    if (typeof rawInput !== "string") return empty;
+    const trimmed = rawInput.trim();
+    if (!trimmed) return empty;
+
+    if (/^todo$/i.test(trimmed)) {
+      return { isTodoCommand: true, action: "open", text: "", focus: false };
+    }
+
+    const todoMatch = trimmed.match(/^todo(?::|\s+)(.*)$/i);
+    if (todoMatch) {
+      const rest = (todoMatch[1] || "").trim();
+      if (!rest) return { isTodoCommand: true, action: "open", text: "", focus: false };
+      const focus = rest.startsWith("!");
+      const text = (focus ? rest.slice(1) : rest).trim();
+      if (!text) return { isTodoCommand: true, action: "open", text: "", focus: false };
+      return { isTodoCommand: true, action: "add", text, focus };
+    }
+
+    const shortMatch = trimmed.match(/^t\s+(.+)$/i);
+    if (shortMatch) {
+      const rest = (shortMatch[1] || "").trim();
+      const focus = rest.startsWith("!");
+      const text = (focus ? rest.slice(1) : rest).trim();
+      if (!text) return { isTodoCommand: true, action: "open", text: "", focus: false };
+      return { isTodoCommand: true, action: "add", text, focus };
+    }
+
+    return empty;
+  }
+
+  function openTodoDrawerFromOverlay() {
+    closeOverlay();
+    if (window.__POWERLESS_TOY_TODO_DRAWER__ && typeof window.__POWERLESS_TOY_TODO_DRAWER__.open === "function") {
+      window.__POWERLESS_TOY_TODO_DRAWER__.open();
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "OPEN_TODO_DRAWER" });
+    } catch {}
+  }
+
+  async function addTodoFromOverlay(text, focus) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "TODO_ADD",
+        text,
+        focus: Boolean(focus)
+      });
+      if (resp?.success) {
+        els.toastText.textContent = getI18n().todoAddedToast;
+        els.toast.style.display = "flex";
+        setTimeout(() => {
+          closeOverlay();
+        }, 420);
+      }
+    } catch {}
+  }
+
   /**
    * Search / Stream Data Assembly
    */
@@ -1228,6 +1304,14 @@
         desc: t.cmdCaptureDesc,
         icon: ICONS.bookmark,
         action: () => openQuickCapture()
+      },
+      {
+        type: "command",
+        id: "todoDrawer",
+        title: t.cmdTodoTitle,
+        desc: t.cmdTodoDesc,
+        icon: ICONS.checkCircle,
+        action: () => openTodoDrawerFromOverlay()
       },
       {
         type: "command",
@@ -1502,14 +1586,22 @@
         const aiBtn = document.createElement("button");
         aiBtn.type = "button";
         aiBtn.className = "pt-dict-ai-btn";
-        aiBtn.innerHTML = `${ICONS.sparkles} <span>${getI18n().dictExplainWithAiBtn || "Explain with AI"}</span>`;
+        const aiBtnIcon = document.createElement("span");
+        renderSvg(aiBtnIcon, ICONS.sparkles);
+        const aiBtnLabel = document.createElement("span");
+        aiBtnLabel.textContent = getI18n().dictExplainWithAiBtn || "Explain with AI";
+        aiBtn.appendChild(aiBtnIcon);
+        aiBtn.appendChild(aiBtnLabel);
 
         const aiBoxContainer = document.createElement("div");
         aiBoxContainer.style.display = "none";
 
         aiBtn.addEventListener("click", async () => {
           aiBtn.disabled = true;
-          aiBtn.innerHTML = `<span>${getI18n().dictAiExplaining || "Analyzing..."}</span>`;
+          aiBtn.replaceChildren();
+          const analyzingSpan = document.createElement("span");
+          analyzingSpan.textContent = getI18n().dictAiExplaining || "Analyzing...";
+          aiBtn.appendChild(analyzingSpan);
 
           let contextSentence = "";
           try {
@@ -1543,11 +1635,13 @@
             if (aiResp?.success && aiResp.result?.text) {
               aiBoxContainer.className = "pt-dict-ai-box";
               aiBoxContainer.style.display = "block";
-              aiBoxContainer.innerHTML = "";
+              aiBoxContainer.replaceChildren();
 
               const badge = document.createElement("div");
               badge.className = "pt-dict-ai-box-badge";
-              badge.innerHTML = `${ICONS.sparkles} `;
+              const badgeIcon = document.createElement("span");
+              renderSvg(badgeIcon, ICONS.sparkles);
+              badge.appendChild(badgeIcon);
               const badgeTitle = document.createElement("span");
               badgeTitle.textContent = `${getI18n().dictAiExplanationTitle || "AI Context Explanation"} (${aiResp.result.provider})`;
               badge.appendChild(badgeTitle);
@@ -1589,6 +1683,41 @@
     const qTrimmed = (state.query || "").trim();
     if (/^(?:dict[\s:]|辞書|辞书)/i.test(qTrimmed)) {
       renderDictionaryResultIfMatch(qTrimmed);
+      return;
+    }
+
+    const todoCmd = parseTodoCommandLocal(qTrimmed);
+    if (todoCmd.isTodoCommand) {
+      const t = getI18n();
+      const todoItem = todoCmd.action === "add"
+        ? {
+            type: "command",
+            id: "todoQuickAdd",
+            title: t.todoAddTitle(todoCmd.text),
+            desc: t.todoAddDesc,
+            badge: todoCmd.focus ? t.todoFocusBadge : "",
+            icon: ICONS.checkCircle,
+            action: () => addTodoFromOverlay(todoCmd.text, todoCmd.focus)
+          }
+        : {
+            type: "command",
+            id: "todoOpenDrawer",
+            title: t.cmdTodoTitle,
+            desc: t.cmdTodoDesc,
+            icon: ICONS.checkCircle,
+            action: () => openTodoDrawerFromOverlay()
+          };
+
+      state.items = [todoItem];
+      state.selectedIndex = 0;
+      els.resultsBody.replaceChildren();
+      els.emptyState.style.display = "none";
+
+      const cmdHeader = document.createElement("div");
+      cmdHeader.className = "pt-section-header";
+      cmdHeader.textContent = t.sectionCommands;
+      els.resultsBody.appendChild(cmdHeader);
+      els.resultsBody.appendChild(createItemElement(todoItem, 0));
       return;
     }
 

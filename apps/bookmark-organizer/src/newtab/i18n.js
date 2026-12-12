@@ -368,6 +368,7 @@ const translations = {
     paletteNavHint: (mod) => `↑↓ Select · Enter Open · ${mod}+Enter New Tab · Esc Close`,
 
     // Offline Dictionary (DICT-SETTINGS-001 & DICT-LOOKUP-001)
+    moreTodoDrawer: "To-Do Drawer",
     moreDictSettings: "Dictionary Settings",
     dictModalTitle: "Offline Dictionary Settings",
     dictMasterEnable: "Enable Offline Dictionary",
@@ -794,6 +795,7 @@ const translations = {
     paletteNavHint: (mod) => `↑↓ 選択 · Enter 開く · ${mod}+Enter 新規タブ · Esc 閉じる`,
 
     // Offline Dictionary (DICT-SETTINGS-001 & DICT-LOOKUP-001)
+    moreTodoDrawer: "To-Do ドロワー",
     moreDictSettings: "辞書設定",
     dictModalTitle: "オフライン辞書設定",
     dictMasterEnable: "オフライン辞書を有効にする",

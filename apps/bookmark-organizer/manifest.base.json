@@ -1,8 +1,13 @@
 {
   "manifest_version": 3,
   "name": "PowerLessToy Bookmark Organizer",
-  "version": "0.5.1",
-  "description": "Organize and access project environments and everyday links on Chrome new tab.",
+  "version": "0.6.0",
+  "description": "All-in-one browser productivity workbench: organize bookmarks, offline EN/JA dictionary, BYOK AI translation, and floating To-Do drawer.",
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  },
   "chrome_url_overrides": {
     "newtab": "src/newtab/index.html"
   },
@@ -31,12 +36,19 @@
         "mac": "Alt+Shift+D"
       },
       "description": "Quick dictionary lookup for selected text"
+    },
+    "toggle-todo-drawer": {
+      "suggested_key": {
+        "default": "Alt+Shift+T",
+        "mac": "Alt+Shift+T"
+      },
+      "description": "Toggle floating To-Do drawer"
     }
   },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["src/content/dict-selection.js"],
+      "js": ["src/content/dict-selection.js", "src/content/todo-drawer.js"],
       "run_at": "document_idle"
     }
   ],

@@ -60,8 +60,9 @@ describe("Bookmark Organizer - Firefox Compatibility & Manifest Isolation (PLAT-
     assert.ok(firefoxManifest.browser_specific_settings?.gecko, "browser_specific_settings.gecko must exist");
     const gecko = firefoxManifest.browser_specific_settings.gecko;
     assert.ok(gecko.id && gecko.id.includes("@"), "Firefox Gecko extension ID must be valid");
-    assert.equal(gecko.id, "bookmark-organizer@powerless-toy.local");
+    assert.equal(gecko.id, "powerlesstoy@ouki0331.github.io");
     assert.deepEqual(gecko.data_collection_permissions, { required: ["none"] });
+    assert.ok(firefoxManifest.icons?.["16"] && firefoxManifest.icons?.["48"] && firefoxManifest.icons?.["128"], "Top-level icons must be defined for about:addons and AMO");
   });
 
   it("manifest defines chrome_url_overrides.newtab pointing to newtab html", () => {
@@ -99,12 +100,12 @@ describe("Bookmark Organizer - Firefox Compatibility & Manifest Isolation (PLAT-
     );
   });
 
-  it("passes web-ext lint with zero errors on dist/firefox", () => {
+  it("passes web-ext lint with zero errors and zero warnings on dist/firefox", () => {
     const localWebExt = path.join(appDir, "node_modules", ".bin", "web-ext");
     const firefoxDir = path.join(appDir, "dist", "firefox");
     const cmd = fs.existsSync(localWebExt)
-      ? `"${localWebExt}" lint --source-dir "${firefoxDir}"`
-      : `npx --yes web-ext lint --source-dir "${firefoxDir}"`;
+      ? `"${localWebExt}" lint --source-dir "${firefoxDir}" --warnings-as-errors`
+      : `npx --yes web-ext lint --source-dir "${firefoxDir}" --warnings-as-errors`;
 
     try {
       const lintOutput = execSync(cmd, {

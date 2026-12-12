@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- **Floating Snap-to-Edge To-Do Drawer (100% Local & Isolated)**:
+  - Unobtrusive, translucent floating handle (`0.3` idle opacity, `0.95` on hover) that can be dragged anywhere in the viewport and automatically snaps to the nearest of all 4 edges (`top`, `bottom`, `left`, `right`), syncing its docked edge and offset ratio across all tabs.
+  - Hover-to-open (configurable delay, default `220ms`), click-to-toggle, click-outside auto-hide (bypassed when Pinned), and `Escape` to close.
+  - Calm ADHD-friendly Tasks view (quick single-line composer, `!` prefix or star for Focus pinning, optional current-page link attachment, inline editing, collapsible Completed list) plus a chronological **Log** view recording created & completed timestamps.
+  - Terminal-like quick-add inside `Ctrl+Shift+K` / `Cmd+Shift+K` (`t <task>`, `t !<task>`, `todo`) and global `Alt+Shift+T` shortcut toggle, plus a **To-Do Drawer** entry in the New Tab More Menu.
+- **Firefox AMO Publishing Readiness**:
+  - Updated Gecko extension ID to `powerlesstoy@ouki0331.github.io`, added top-level `icons` for `about:addons` / AMO, and updated extension description to be cross-browser.
+  - Added `npm run lint:firefox` (`--warnings-as-errors`) and `npm run package:firefox` (`web-ext build`) scripts to generate AMO-ready `.zip` artifacts.
+
+### Fixed
+- Eliminated all 8 `web-ext lint` `UNSAFE_VAR_ASSIGNMENT` warnings in `src/content/overlay.js` and `src/newtab/app.js` by replacing dynamic `innerHTML` assignments with safe DOM construction (`0 errors, 0 warnings`).
+- Handled `OPEN_SHORTCUTS_SETTINGS` gracefully on Firefox (avoiding `chrome://extensions/shortcuts` navigation errors).
+
+---
+
 ## [0.5.1] - 2026-12-11
 
 ### Added
