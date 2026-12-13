@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PowerLessToy Bookmark Organizer",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "All-in-one browser productivity workbench: organize bookmarks, offline EN/JA dictionary, BYOK AI translation, and floating To-Do drawer.",
   "icons": {
     "16": "assets/icons/icon-16.png",
@@ -71,6 +71,10 @@
     "https://upload.wikimedia.org/*",
     "https://api.openai.com/*",
     "https://generativelanguage.googleapis.com/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "src/background/index.js",

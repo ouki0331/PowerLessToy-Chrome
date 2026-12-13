@@ -31,6 +31,8 @@ import {
   listAiModels,
   getCachedAiModels,
   translateWithAi,
+  fetchTtsVoices,
+  synthesizeTtsAudio,
   installPack,
   installPackFromChunks,
   uninstallPack,
@@ -49,7 +51,8 @@ import {
   deleteTodo,
   clearCompletedTodos,
   loadTodoSettings,
-  saveTodoSettings
+  saveTodoSettings,
+  startTodoTimer
 } from "../todo/todo-store.js";
 
 const CONTEXT_MENU_ID = "dict-lookup-selection";
@@ -1048,6 +1051,30 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return true;
     }
 
+    if (message.type === DICT_MESSAGE_TYPES.TTS_LIST_VOICES) {
+      (async () => {
+        try {
+          const result = await fetchTtsVoices(message.serverUrl);
+          sendResponse({ success: true, ...result });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === DICT_MESSAGE_TYPES.TTS_SPEAK) {
+      (async () => {
+        try {
+          const result = await synthesizeTtsAudio(message.params || {});
+          sendResponse({ success: true, result });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
     if (message.type === DICT_MESSAGE_TYPES.CLEAR_CACHE) {
       (async () => {
         try {
@@ -1186,6 +1213,23 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         try {
           const settings = await saveTodoSettings(message.settings);
           sendResponse({ success: true, settings });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === TODO_MESSAGE_TYPES.START_TIMER) {
+      (async () => {
+        try {
+          const timer = await startTodoTimer({
+            durationMin: message.durationMin,
+            taskId: message.taskId,
+            taskText: message.taskText,
+            soundEnabled: message.soundEnabled
+          });
+          sendResponse({ success: true, timer });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
         }

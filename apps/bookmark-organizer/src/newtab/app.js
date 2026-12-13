@@ -87,6 +87,9 @@ import {
   listAiModels,
   getCachedAiModels,
   filterModelsByTier,
+  normalizeTtsEndpoint,
+  fetchTtsVoices,
+  synthesizeTtsAudio,
   installPack,
   installPackFromChunks,
   uninstallPack,
@@ -229,6 +232,34 @@ const elements = {
   get dictTooltipDesc() { return el("dictTooltipDesc"); },
   get dictSelectionShortcutToggleLabel() { return el("dictSelectionShortcutToggleLabel"); },
   get dictSelectionShortcutDesc() { return el("dictSelectionShortcutDesc"); },
+  get dictTtsHeader() { return el("dictTtsHeader"); },
+  get dictTtsEngineLabel() { return el("dictTtsEngineLabel"); },
+  get dictTtsEngineSelect() { return el("dictTtsEngineSelect"); },
+  get dictTtsEngineBrowserOpt() { return el("dictTtsEngineBrowserOpt"); },
+  get dictTtsEngineServerOpt() { return el("dictTtsEngineServerOpt"); },
+  get dictTtsBrowserFields() { return el("dictTtsBrowserFields"); },
+  get dictTtsBrowserVoiceEnLabel() { return el("dictTtsBrowserVoiceEnLabel"); },
+  get dictTtsBrowserVoiceEnSelect() { return el("dictTtsBrowserVoiceEnSelect"); },
+  get dictTtsTestBrowserEnBtn() { return el("dictTtsTestBrowserEnBtn"); },
+  get dictTtsBrowserVoiceJaLabel() { return el("dictTtsBrowserVoiceJaLabel"); },
+  get dictTtsBrowserVoiceJaSelect() { return el("dictTtsBrowserVoiceJaSelect"); },
+  get dictTtsTestBrowserJaBtn() { return el("dictTtsTestBrowserJaBtn"); },
+  get dictTtsServerFields() { return el("dictTtsServerFields"); },
+  get dictTtsServerUrlLabel() { return el("dictTtsServerUrlLabel"); },
+  get dictTtsServerUrlInput() { return el("dictTtsServerUrlInput"); },
+  get dictTtsConnectBtn() { return el("dictTtsConnectBtn"); },
+  get dictTtsServerHint() { return el("dictTtsServerHint"); },
+  get dictTtsServerStatus() { return el("dictTtsServerStatus"); },
+  get dictTtsServerModelLabel() { return el("dictTtsServerModelLabel"); },
+  get dictTtsServerModelInput() { return el("dictTtsServerModelInput"); },
+  get dictTtsServerVoiceEnLabel() { return el("dictTtsServerVoiceEnLabel"); },
+  get dictTtsServerVoiceEnSelect() { return el("dictTtsServerVoiceEnSelect"); },
+  get dictTtsTestServerEnBtn() { return el("dictTtsTestServerEnBtn"); },
+  get dictTtsServerVoiceJaLabel() { return el("dictTtsServerVoiceJaLabel"); },
+  get dictTtsServerVoiceJaSelect() { return el("dictTtsServerVoiceJaSelect"); },
+  get dictTtsTestServerJaBtn() { return el("dictTtsTestServerJaBtn"); },
+  get dictTtsSpeedLabel() { return el("dictTtsSpeedLabel"); },
+  get dictTtsSpeedSelect() { return el("dictTtsSpeedSelect"); },
   get dictAiToggle() { return el("dictAiToggle"); },
   get dictAiSettingsFields() { return el("dictAiSettingsFields"); },
   get dictTranslateToggle() { return el("dictTranslateToggle"); },
@@ -531,6 +562,30 @@ function updateI18nLabels() {
   if (elements.dictTooltipDesc) elements.dictTooltipDesc.textContent = t("dictTooltipDesc");
   if (elements.dictSelectionShortcutToggleLabel) elements.dictSelectionShortcutToggleLabel.textContent = t("dictSelectionShortcutToggle");
   if (elements.dictSelectionShortcutDesc) elements.dictSelectionShortcutDesc.textContent = t("dictSelectionShortcutDesc");
+  if (elements.dictTtsHeader) elements.dictTtsHeader.textContent = t("dictTtsHeader");
+  if (elements.dictTtsEngineLabel) elements.dictTtsEngineLabel.textContent = t("dictTtsEngineLabel");
+  if (elements.dictTtsEngineBrowserOpt) elements.dictTtsEngineBrowserOpt.textContent = t("dictTtsEngineBrowser");
+  if (elements.dictTtsEngineServerOpt) elements.dictTtsEngineServerOpt.textContent = t("dictTtsEngineServer");
+  if (elements.dictTtsBrowserVoiceEnLabel) elements.dictTtsBrowserVoiceEnLabel.textContent = t("dictTtsBrowserVoiceEnLabel");
+  if (elements.dictTtsBrowserVoiceJaLabel) elements.dictTtsBrowserVoiceJaLabel.textContent = t("dictTtsBrowserVoiceJaLabel");
+  if (elements.dictTtsServerUrlLabel) elements.dictTtsServerUrlLabel.textContent = t("dictTtsServerUrlLabel");
+  if (elements.dictTtsServerUrlInput) elements.dictTtsServerUrlInput.placeholder = t("dictTtsServerUrlPlaceholder");
+  if (elements.dictTtsConnectBtn) elements.dictTtsConnectBtn.textContent = t("dictTtsConnectBtn");
+  if (elements.dictTtsServerHint) elements.dictTtsServerHint.textContent = t("dictTtsServerHint");
+  if (elements.dictTtsServerModelLabel) elements.dictTtsServerModelLabel.textContent = t("dictTtsServerModelLabel");
+  if (elements.dictTtsServerVoiceEnLabel) elements.dictTtsServerVoiceEnLabel.textContent = t("dictTtsServerVoiceEnLabel");
+  if (elements.dictTtsServerVoiceJaLabel) elements.dictTtsServerVoiceJaLabel.textContent = t("dictTtsServerVoiceJaLabel");
+  if (elements.dictTtsSpeedLabel) elements.dictTtsSpeedLabel.textContent = t("dictTtsSpeedLabel");
+  if (elements.dictTtsTestBrowserEnBtn) elements.dictTtsTestBrowserEnBtn.textContent = t("dictTtsTestBtn");
+  if (elements.dictTtsTestBrowserJaBtn) elements.dictTtsTestBrowserJaBtn.textContent = t("dictTtsTestBtn");
+  if (elements.dictTtsTestServerEnBtn) elements.dictTtsTestServerEnBtn.textContent = t("dictTtsTestBtn");
+  if (elements.dictTtsTestServerJaBtn) elements.dictTtsTestServerJaBtn.textContent = t("dictTtsTestBtn");
+  if (elements.dictModalBackdrop?.style.display === "flex") {
+    populateBrowserVoiceDropdowns(
+      elements.dictTtsBrowserVoiceEnSelect?.value || "",
+      elements.dictTtsBrowserVoiceJaSelect?.value || ""
+    );
+  }
   if (elements.dictTranslateToggleLabel) elements.dictTranslateToggleLabel.textContent = t("dictTranslateToggle");
   if (elements.dictTranslateDesc) elements.dictTranslateDesc.textContent = t("dictTranslateDesc");
   if (elements.dictTranslateTargetLabel) elements.dictTranslateTargetLabel.textContent = t("dictTranslateTargetLabel");
@@ -788,6 +843,84 @@ function setupEventListeners() {
   elements.dictSelectionShortcutToggle?.addEventListener("change", async (e) => {
     await saveDictSettings({ selectionShortcutEnabled: e.target.checked });
   });
+
+  // Pronunciation / Voice (TTS) Controls
+  elements.dictTtsEngineSelect?.addEventListener("change", async (e) => {
+    const engine = e.target.value === "server" ? "server" : "browser";
+    updateTtsEngineVisibility(engine);
+    await saveDictSettings({ ttsEngine: engine });
+  });
+
+  elements.dictTtsBrowserVoiceEnSelect?.addEventListener("change", async (e) => {
+    await saveDictSettings({ ttsBrowserVoiceEn: e.target.value });
+  });
+
+  elements.dictTtsBrowserVoiceJaSelect?.addEventListener("change", async (e) => {
+    await saveDictSettings({ ttsBrowserVoiceJa: e.target.value });
+  });
+
+  elements.dictTtsTestBrowserEnBtn?.addEventListener("click", () => {
+    speakBrowserTtsSample("en");
+  });
+
+  elements.dictTtsTestBrowserJaBtn?.addEventListener("click", () => {
+    speakBrowserTtsSample("ja");
+  });
+
+  elements.dictTtsServerUrlInput?.addEventListener("change", async (e) => {
+    const rawUrl = e.target.value.trim();
+    if (!rawUrl) return;
+    try {
+      normalizeTtsEndpoint(rawUrl);
+      await saveDictSettings({ ttsServerUrl: rawUrl.replace(/\/+$/, "") });
+    } catch (err) {
+      setDictTtsStatus(err?.message || "Invalid TTS server URL.", true);
+    }
+  });
+
+  elements.dictTtsConnectBtn?.addEventListener("click", async () => {
+    await handleConnectAndLoadTtsVoices();
+  });
+
+  elements.dictTtsServerModelInput?.addEventListener("change", async (e) => {
+    const val = e.target.value.trim() || "kokoro";
+    e.target.value = val;
+    await saveDictSettings({ ttsServerModel: val });
+  });
+
+  elements.dictTtsServerVoiceEnSelect?.addEventListener("change", async (e) => {
+    await saveDictSettings({ ttsServerVoiceEn: e.target.value });
+  });
+
+  elements.dictTtsServerVoiceJaSelect?.addEventListener("change", async (e) => {
+    await saveDictSettings({ ttsServerVoiceJa: e.target.value });
+  });
+
+  elements.dictTtsTestServerEnBtn?.addEventListener("click", () => {
+    playServerTtsSample("en", elements.dictTtsTestServerEnBtn);
+  });
+
+  elements.dictTtsTestServerJaBtn?.addEventListener("click", () => {
+    playServerTtsSample("ja", elements.dictTtsTestServerJaBtn);
+  });
+
+  elements.dictTtsSpeedSelect?.addEventListener("change", async (e) => {
+    const speed = Number(e.target.value);
+    if (Number.isFinite(speed)) {
+      await saveDictSettings({ ttsSpeed: speed });
+    }
+  });
+
+  if (typeof window !== "undefined" && window.speechSynthesis?.addEventListener) {
+    window.speechSynthesis.addEventListener("voiceschanged", () => {
+      if (elements.dictModalBackdrop?.style.display === "flex") {
+        populateBrowserVoiceDropdowns(
+          elements.dictTtsBrowserVoiceEnSelect?.value || "",
+          elements.dictTtsBrowserVoiceJaSelect?.value || ""
+        );
+      }
+    });
+  }
 
   elements.dictAiToggle?.addEventListener("change", async (e) => {
     if (elements.dictAiSettingsFields) {
@@ -5396,6 +5529,302 @@ function refreshDictModelDropdowns() {
   );
 }
 
+const DEFAULT_TTS_SERVER_VOICES = [
+  { id: "af_heart", name: "af_heart", overall_grade: "", langGroup: "en" },
+  { id: "af_bella", name: "af_bella", overall_grade: "", langGroup: "en" },
+  { id: "am_adam", name: "am_adam", overall_grade: "", langGroup: "en" },
+  { id: "bf_emma", name: "bf_emma", overall_grade: "", langGroup: "en" },
+  { id: "bm_george", name: "bm_george", overall_grade: "", langGroup: "en" },
+  { id: "jf_alpha", name: "jf_alpha", overall_grade: "", langGroup: "ja" },
+  { id: "jf_gongitsune", name: "jf_gongitsune", overall_grade: "", langGroup: "ja" },
+  { id: "jf_nezumi", name: "jf_nezumi", overall_grade: "", langGroup: "ja" },
+  { id: "jf_tebukuro", name: "jf_tebukuro", overall_grade: "", langGroup: "ja" },
+  { id: "jm_kumo", name: "jm_kumo", overall_grade: "", langGroup: "ja" }
+];
+
+let dictTtsFetchedVoicesCache = [];
+let dictTtsTestAudio = null;
+
+function stopDictTtsTestPlayback() {
+  if (dictTtsTestAudio) {
+    try {
+      dictTtsTestAudio.pause();
+    } catch {}
+    dictTtsTestAudio = null;
+  }
+  try {
+    if (typeof window !== "undefined" && window.speechSynthesis?.cancel) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {}
+}
+
+function updateTtsEngineVisibility(engine) {
+  const isServer = engine === "server";
+  if (elements.dictTtsBrowserFields) {
+    elements.dictTtsBrowserFields.style.display = isServer ? "none" : "flex";
+  }
+  if (elements.dictTtsServerFields) {
+    elements.dictTtsServerFields.style.display = isServer ? "flex" : "none";
+  }
+}
+
+function setDictTtsStatus(message = "", isError = false, isSuccess = false) {
+  const statusEl = elements.dictTtsServerStatus;
+  if (!statusEl) return;
+  if (!message) {
+    statusEl.textContent = "";
+    statusEl.style.display = "none";
+    return;
+  }
+  statusEl.textContent = message;
+  statusEl.style.display = "block";
+  if (isError) {
+    statusEl.style.color = "var(--danger, #dc2626)";
+  } else if (isSuccess) {
+    statusEl.style.color = "var(--success, #16a34a)";
+  } else {
+    statusEl.style.color = "var(--text-muted)";
+  }
+}
+
+function populateBrowserVoiceSelect(selectEl, voices, selectedVal) {
+  if (!selectEl) return;
+  selectEl.replaceChildren();
+
+  const defaultOpt = document.createElement("option");
+  defaultOpt.value = "";
+  defaultOpt.textContent = t("dictTtsBrowserVoiceDefault");
+  selectEl.appendChild(defaultOpt);
+
+  let foundSelected = !selectedVal;
+  for (const v of voices) {
+    const val = v.voiceURI || v.name || "";
+    if (!val) continue;
+    const opt = document.createElement("option");
+    opt.value = val;
+    opt.textContent = v.lang ? `${v.name} (${v.lang})` : v.name;
+    if (val === selectedVal) foundSelected = true;
+    selectEl.appendChild(opt);
+  }
+
+  if (selectedVal && !foundSelected) {
+    const savedOpt = document.createElement("option");
+    savedOpt.value = selectedVal;
+    savedOpt.textContent = selectedVal;
+    selectEl.appendChild(savedOpt);
+  }
+
+  selectEl.value = selectedVal || "";
+}
+
+function populateBrowserVoiceDropdowns(selectedEn = "", selectedJa = "") {
+  const allVoices = (typeof window !== "undefined" && window.speechSynthesis?.getVoices)
+    ? (window.speechSynthesis.getVoices() || [])
+    : [];
+  const enVoices = allVoices.filter((v) => v && String(v.lang || "").toLowerCase().startsWith("en"));
+  const jaVoices = allVoices.filter((v) => v && String(v.lang || "").toLowerCase().startsWith("ja"));
+
+  populateBrowserVoiceSelect(elements.dictTtsBrowserVoiceEnSelect, enVoices, selectedEn);
+  populateBrowserVoiceSelect(elements.dictTtsBrowserVoiceJaSelect, jaVoices, selectedJa);
+}
+
+function formatTtsServerVoiceLabel(voice) {
+  const base = voice.name && voice.name !== voice.id ? `${voice.name} (${voice.id})` : voice.id;
+  return voice.overall_grade ? `${base} [${voice.overall_grade}]` : base;
+}
+
+function populateServerVoiceSelect(selectEl, langGroup, voices, selectedVal) {
+  if (!selectEl) return;
+  selectEl.replaceChildren();
+
+  const source = Array.isArray(voices) && voices.length > 0 ? voices : DEFAULT_TTS_SERVER_VOICES;
+  const primary = source.filter((v) => v.langGroup === langGroup);
+  const secondary = source.filter((v) => v.langGroup === "other");
+  const fallbackList = primary.length > 0 ? primary : source;
+
+  const seenIds = new Set();
+  for (const v of fallbackList) {
+    if (!v?.id || seenIds.has(v.id)) continue;
+    seenIds.add(v.id);
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = formatTtsServerVoiceLabel(v);
+    selectEl.appendChild(opt);
+  }
+
+  if (primary.length > 0 && secondary.length > 0) {
+    const otherGroup = document.createElement("optgroup");
+    otherGroup.label = t("dictTtsOtherVoicesLabel");
+    for (const v of secondary) {
+      if (!v?.id || seenIds.has(v.id)) continue;
+      seenIds.add(v.id);
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = formatTtsServerVoiceLabel(v);
+      otherGroup.appendChild(opt);
+    }
+    if (otherGroup.children.length > 0) {
+      selectEl.appendChild(otherGroup);
+    }
+  }
+
+  if (selectedVal && !seenIds.has(selectedVal)) {
+    const customOpt = document.createElement("option");
+    customOpt.value = selectedVal;
+    customOpt.textContent = selectedVal;
+    selectEl.insertBefore(customOpt, selectEl.firstChild);
+  }
+
+  if (selectedVal) {
+    selectEl.value = selectedVal;
+  } else if (selectEl.options.length > 0) {
+    selectEl.selectedIndex = 0;
+  }
+}
+
+function populateServerVoiceDropdowns(selectedEn = "af_heart", selectedJa = "jf_alpha") {
+  populateServerVoiceSelect(elements.dictTtsServerVoiceEnSelect, "en", dictTtsFetchedVoicesCache, selectedEn);
+  populateServerVoiceSelect(elements.dictTtsServerVoiceJaSelect, "ja", dictTtsFetchedVoicesCache, selectedJa);
+}
+
+async function ensureTtsOriginPermission(rawUrl) {
+  const endpoint = normalizeTtsEndpoint(rawUrl);
+  if (typeof chrome !== "undefined" && chrome.permissions?.request) {
+    const granted = await chrome.permissions.request({ origins: [endpoint.originPattern] });
+    if (!granted) {
+      throw new Error(t("dictTtsPermissionDenied"));
+    }
+  }
+  return endpoint;
+}
+
+function speakBrowserTtsSample(langCode) {
+  stopDictTtsTestPlayback();
+  if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
+    return;
+  }
+  const text = langCode === "ja" ? "こんにちは、音声テストです。" : "Hello, this is a pronunciation test.";
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = langCode === "ja" ? "ja-JP" : "en-US";
+  const speed = Number(elements.dictTtsSpeedSelect?.value);
+  if (Number.isFinite(speed) && speed >= 0.5 && speed <= 2.0) {
+    utterance.rate = speed;
+  }
+  const selectedVoice = langCode === "ja"
+    ? elements.dictTtsBrowserVoiceJaSelect?.value
+    : elements.dictTtsBrowserVoiceEnSelect?.value;
+  if (selectedVoice && typeof window.speechSynthesis.getVoices === "function") {
+    const voices = window.speechSynthesis.getVoices() || [];
+    const matched = voices.find((v) => v && (v.voiceURI === selectedVoice || v.name === selectedVoice));
+    if (matched) utterance.voice = matched;
+  }
+  window.speechSynthesis.speak(utterance);
+}
+
+async function handleConnectAndLoadTtsVoices() {
+  const btn = elements.dictTtsConnectBtn;
+  const rawUrl = elements.dictTtsServerUrlInput?.value.trim() || "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t("dictTtsConnecting");
+  }
+  setDictTtsStatus("");
+
+  try {
+    await ensureTtsOriginPermission(rawUrl);
+    const cleanUrl = rawUrl.replace(/\/+$/, "");
+    await saveDictSettings({ ttsServerUrl: cleanUrl });
+
+    const result = await fetchTtsVoices(cleanUrl);
+    const voices = Array.isArray(result?.voices) ? result.voices : [];
+    dictTtsFetchedVoicesCache = voices;
+
+    const prevEn = elements.dictTtsServerVoiceEnSelect?.value || "af_heart";
+    const prevJa = elements.dictTtsServerVoiceJaSelect?.value || "jf_alpha";
+    populateServerVoiceDropdowns(prevEn, prevJa);
+
+    const enMatch = voices.find((v) => v.id === prevEn) || voices.find((v) => v.langGroup === "en");
+    const jaMatch = voices.find((v) => v.id === prevJa) || voices.find((v) => v.langGroup === "ja");
+    const patch = {};
+    if (enMatch && elements.dictTtsServerVoiceEnSelect) {
+      elements.dictTtsServerVoiceEnSelect.value = enMatch.id;
+      patch.ttsServerVoiceEn = enMatch.id;
+    }
+    if (jaMatch && elements.dictTtsServerVoiceJaSelect) {
+      elements.dictTtsServerVoiceJaSelect.value = jaMatch.id;
+      patch.ttsServerVoiceJa = jaMatch.id;
+    }
+    if (Object.keys(patch).length > 0) {
+      await saveDictSettings(patch);
+    }
+
+    if (voices.length > 0) {
+      setDictTtsStatus(t("dictTtsVoicesLoaded", voices.length), false, true);
+    } else {
+      setDictTtsStatus(t("dictTtsNoVoicesFound"), false, false);
+    }
+  } catch (err) {
+    setDictTtsStatus(err?.message || "Failed to connect to TTS server.", true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = t("dictTtsConnectBtn");
+    }
+  }
+}
+
+async function playServerTtsSample(langCode, btnEl) {
+  stopDictTtsTestPlayback();
+  const rawUrl = elements.dictTtsServerUrlInput?.value.trim() || "";
+  const voice = langCode === "ja"
+    ? (elements.dictTtsServerVoiceJaSelect?.value || "jf_alpha")
+    : (elements.dictTtsServerVoiceEnSelect?.value || "af_heart");
+  const model = elements.dictTtsServerModelInput?.value.trim() || "kokoro";
+  const speed = Number(elements.dictTtsSpeedSelect?.value) || 1.0;
+  const text = langCode === "ja" ? "こんにちは、音声テストです。" : "Hello, this is a pronunciation test.";
+
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = t("dictTtsTestingBtn");
+  }
+  setDictTtsStatus("");
+
+  try {
+    await ensureTtsOriginPermission(rawUrl);
+    const cleanUrl = rawUrl.replace(/\/+$/, "");
+    await saveDictSettings({
+      ttsServerUrl: cleanUrl,
+      ttsServerModel: model,
+      ttsSpeed: speed,
+      ...(langCode === "ja" ? { ttsServerVoiceJa: voice } : { ttsServerVoiceEn: voice })
+    });
+
+    const res = await synthesizeTtsAudio({
+      text,
+      lang: langCode,
+      serverUrl: cleanUrl,
+      voice,
+      model,
+      speed
+    });
+    const audio = new Audio(`data:${res.mimeType || "audio/mpeg"};base64,${res.audioBase64}`);
+    dictTtsTestAudio = audio;
+    audio.addEventListener("ended", () => {
+      if (dictTtsTestAudio === audio) dictTtsTestAudio = null;
+    });
+    await audio.play();
+    setDictTtsStatus(t("dictTtsTestSuccess"), false, true);
+  } catch (err) {
+    setDictTtsStatus(err?.message || "TTS playback failed.", true);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = t("dictTtsTestBtn");
+    }
+  }
+}
+
 async function openDictSettingsModal() {
   if (!elements.dictModalBackdrop) return;
   elements.dictModalBackdrop.style.display = "flex";
@@ -5434,6 +5863,26 @@ async function openDictSettingsModal() {
   if (elements.dictSelectionShortcutToggle) {
     elements.dictSelectionShortcutToggle.checked = settings.selectionShortcutEnabled !== false;
   }
+
+  const ttsEngine = settings.ttsEngine === "server" ? "server" : "browser";
+  if (elements.dictTtsEngineSelect) {
+    elements.dictTtsEngineSelect.value = ttsEngine;
+  }
+  updateTtsEngineVisibility(ttsEngine);
+  populateBrowserVoiceDropdowns(settings.ttsBrowserVoiceEn || "", settings.ttsBrowserVoiceJa || "");
+  if (elements.dictTtsServerUrlInput) {
+    elements.dictTtsServerUrlInput.value = settings.ttsServerUrl || "http://192.168.0.200:8880";
+  }
+  if (elements.dictTtsServerModelInput) {
+    elements.dictTtsServerModelInput.value = settings.ttsServerModel || "kokoro";
+  }
+  populateServerVoiceDropdowns(settings.ttsServerVoiceEn || "af_heart", settings.ttsServerVoiceJa || "jf_alpha");
+  if (elements.dictTtsSpeedSelect) {
+    const speedStr = String(Number(settings.ttsSpeed ?? 1.0));
+    const hasSpeedOpt = Array.from(elements.dictTtsSpeedSelect.options).some((opt) => opt.value === speedStr);
+    elements.dictTtsSpeedSelect.value = hasSpeedOpt ? speedStr : "1";
+  }
+  setDictTtsStatus("");
 
   if (elements.dictAiToggle) {
     elements.dictAiToggle.checked = Boolean(settings.aiEnabled);
@@ -5508,6 +5957,7 @@ function updatePackUI(lang, isInstalled) {
 }
 
 function closeDictSettingsModal() {
+  stopDictTtsTestPlayback();
   if (!elements.dictModalBackdrop) return;
   elements.dictModalBackdrop.style.display = "none";
 }

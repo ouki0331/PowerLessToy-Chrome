@@ -36,6 +36,14 @@ export const DEFAULT_DICT_SETTINGS = {
   modelTierFilter: "all", // "all" | "free" | "paid"
   translateEnabled: true,
   translateTargetLang: "ja", // "ja" | "en" | "zh"
+  ttsEngine: "browser", // "browser" | "server"
+  ttsBrowserVoiceEn: "",
+  ttsBrowserVoiceJa: "",
+  ttsServerUrl: "http://192.168.0.200:8880",
+  ttsServerVoiceEn: "af_heart",
+  ttsServerVoiceJa: "jf_alpha",
+  ttsServerModel: "kokoro",
+  ttsSpeed: 1.0,
   installedPacks: {
     ja_jmdict: false,
     en_wordnet: false
@@ -58,6 +66,8 @@ export const DICT_MESSAGE_TYPES = {
   LIST_AI_MODELS: "DICT_LIST_AI_MODELS",
   GET_CACHED_AI_MODELS: "DICT_GET_CACHED_AI_MODELS",
   TRANSLATE: "DICT_TRANSLATE",
+  TTS_SPEAK: "DICT_TTS_SPEAK",
+  TTS_LIST_VOICES: "DICT_TTS_LIST_VOICES",
   CLEAR_CACHE: "DICT_CLEAR_CACHE",
   CLEAR_HISTORY: "DICT_CLEAR_HISTORY"
 };

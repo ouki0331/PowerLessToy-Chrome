@@ -173,7 +173,8 @@
     chevronDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>`,
     checkCircle: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
     book: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`,
-    sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 5.6L20 10l-5.6 2.4L12 18l-2.4-5.6L4 10l5.6-2.4z"></path></svg>`
+    sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 5.6L20 10l-5.6 2.4L12 18l-2.4-5.6L4 10l5.6-2.4z"></path></svg>`,
+    clock: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>`
   };
 
   // Localized string dictionary
@@ -235,7 +236,11 @@
       todoAddTitle: (text) => `Add To-Do: "${text}"`,
       todoAddDesc: "Press Enter to save locally · Prefix ! to mark Focus",
       todoFocusBadge: "FOCUS",
-      todoAddedToast: "Task added!"
+      todoAddedToast: "Task added!",
+      focusStartTitle: (min, text) =>
+        text ? `Start Focus Timer (${min}m): "${text}"` : `Start Focus Timer (${min}m)`,
+      focusStartDesc: "Press Enter to start Focus countdown · Syncs across tabs",
+      focusStartedToast: (min) => `Focus timer started (${min}m)`
     },
     ja: {
       placeholderAll: "コマンドまたはブックマークを検索...",
@@ -294,7 +299,11 @@
       todoAddTitle: (text) => `タスクを追加: 「${text}」`,
       todoAddDesc: "Enter でローカル保存 · 先頭に ! でフォーカス指定",
       todoFocusBadge: "FOCUS",
-      todoAddedToast: "タスクを追加しました"
+      todoAddedToast: "タスクを追加しました",
+      focusStartTitle: (min, text) =>
+        text ? `フォーカス開始 (${min}分): 「${text}」` : `フォーカス開始 (${min}分)`,
+      focusStartDesc: "Enter でフォーカスタイマーを開始 · 全タブに同期",
+      focusStartedToast: (min) => `フォーカスタイマーを開始しました (${min}分)`
     }
   };
 
@@ -1235,6 +1244,26 @@
     const trimmed = rawInput.trim();
     if (!trimmed) return empty;
 
+    if (/^focus$/i.test(trimmed)) {
+      return { isTodoCommand: true, action: "focus", durationMin: 25, text: "" };
+    }
+
+    const focusMatch = trimmed.match(/^focus(?::|\s+)(.*)$/i);
+    if (focusMatch) {
+      const rest = (focusMatch[1] || "").trim();
+      if (!rest) {
+        return { isTodoCommand: true, action: "focus", durationMin: 25, text: "" };
+      }
+      const numPrefix = rest.match(/^(\d+)(?:\s+(.*))?$/);
+      if (numPrefix) {
+        const parsedMin = Number(numPrefix[1]);
+        const durationMin = parsedMin >= 1 ? Math.min(parsedMin, 180) : 25;
+        const text = (numPrefix[2] || "").trim();
+        return { isTodoCommand: true, action: "focus", durationMin, text };
+      }
+      return { isTodoCommand: true, action: "focus", durationMin: 25, text: rest };
+    }
+
     if (/^todo$/i.test(trimmed)) {
       return { isTodoCommand: true, action: "open", text: "", focus: false };
     }
@@ -1281,6 +1310,24 @@
       });
       if (resp?.success) {
         els.toastText.textContent = getI18n().todoAddedToast;
+        els.toast.style.display = "flex";
+        setTimeout(() => {
+          closeOverlay();
+        }, 420);
+      }
+    } catch {}
+  }
+
+  async function startFocusTimerFromOverlay(durationMin, taskText) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "TODO_TIMER_START",
+        durationMin,
+        taskText: taskText || ""
+      });
+      if (resp?.success) {
+        const activeMin = resp.timer?.durationMin || durationMin || 25;
+        els.toastText.textContent = getI18n().focusStartedToast(activeMin);
         els.toast.style.display = "flex";
         setTimeout(() => {
           closeOverlay();
@@ -1689,24 +1736,37 @@
     const todoCmd = parseTodoCommandLocal(qTrimmed);
     if (todoCmd.isTodoCommand) {
       const t = getI18n();
-      const todoItem = todoCmd.action === "add"
-        ? {
-            type: "command",
-            id: "todoQuickAdd",
-            title: t.todoAddTitle(todoCmd.text),
-            desc: t.todoAddDesc,
-            badge: todoCmd.focus ? t.todoFocusBadge : "",
-            icon: ICONS.checkCircle,
-            action: () => addTodoFromOverlay(todoCmd.text, todoCmd.focus)
-          }
-        : {
-            type: "command",
-            id: "todoOpenDrawer",
-            title: t.cmdTodoTitle,
-            desc: t.cmdTodoDesc,
-            icon: ICONS.checkCircle,
-            action: () => openTodoDrawerFromOverlay()
-          };
+      let todoItem;
+      if (todoCmd.action === "focus") {
+        todoItem = {
+          type: "command",
+          id: "todoFocusTimer",
+          title: t.focusStartTitle(todoCmd.durationMin, todoCmd.text),
+          desc: t.focusStartDesc,
+          badge: `${todoCmd.durationMin}m`,
+          icon: ICONS.clock,
+          action: () => startFocusTimerFromOverlay(todoCmd.durationMin, todoCmd.text)
+        };
+      } else if (todoCmd.action === "add") {
+        todoItem = {
+          type: "command",
+          id: "todoQuickAdd",
+          title: t.todoAddTitle(todoCmd.text),
+          desc: t.todoAddDesc,
+          badge: todoCmd.focus ? t.todoFocusBadge : "",
+          icon: ICONS.checkCircle,
+          action: () => addTodoFromOverlay(todoCmd.text, todoCmd.focus)
+        };
+      } else {
+        todoItem = {
+          type: "command",
+          id: "todoOpenDrawer",
+          title: t.cmdTodoTitle,
+          desc: t.cmdTodoDesc,
+          icon: ICONS.checkCircle,
+          action: () => openTodoDrawerFromOverlay()
+        };
+      }
 
       state.items = [todoItem];
       state.selectedIndex = 0;

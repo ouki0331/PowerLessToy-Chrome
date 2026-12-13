@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.0] - 2026-12-14
+
+### Added
+- **Single-Task Focus Timer (Integrated into Floating To-Do Drawer)**:
+  - Compact Focus Timer bar inside the Tasks view (`15m` / `25m` / `45m` presets, Start/Pause/Resume/Reset, mute toggle) plus per-task quick-start buttons on active items.
+  - Subtle remaining-time countdown indicator on the floating edge handle (`25m`, or `00:45` under 1 minute) synchronized in real time across all open tabs with zero extra manifest permissions.
+  - Gentle offline Web Audio two-tone completion chime and automatic `Focused` session logging in the **Log** tab (deduplicated across tabs by `sessionId`).
+  - Terminal quick-start in `Ctrl+Shift+K` / `Cmd+Shift+K` via `focus`, `focus 15`, or `focus 25 <task>`.
+- **Dual-Engine Offline & Self-Hosted TTS Pronunciation**:
+  - **Browser Offline Voices**: Select and preview separate English and Japanese system voices (`speechSynthesis`) with adjustable playback speed (`0.8x`–`1.25x`).
+  - **Local / Self-Hosted TTS Server**: OpenAI-compatible `/v1/audio/speech` & `/v1/audio/voices` support (tested with Kokoro-FastAPI CPU) proxied via the Background Service Worker with on-demand `optional_host_permissions` and automatic silent fallback to browser TTS when the server is unreachable.
+
+---
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

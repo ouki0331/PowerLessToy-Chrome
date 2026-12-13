@@ -21,11 +21,14 @@
 
   const TODO_ITEMS_KEY = "powerless_toy_todos_v1";
   const TODO_SETTINGS_KEY = "powerless_toy_todo_settings_v1";
+  const TODO_TIMER_KEY = "powerless_toy_todo_timer_v1";
+  const TODO_FOCUS_LOG_KEY = "powerless_toy_todo_focus_log_v1";
   const LANG_KEY = "powerless_toy_lang";
   const HOST_ID = "powerless-toy-todo-host";
   const DRAG_THRESHOLD_PX = 5;
   const HOVER_CLICK_GRACE_MS = 400;
   const VALID_EDGES = ["top", "bottom", "left", "right"];
+  const TIMER_PRESETS_MIN = [15, 25, 45];
 
   const DEFAULT_SETTINGS = {
     edge: "right",
@@ -34,6 +37,17 @@
     hoverDelayMs: 220,
     pinned: false,
     disabledHosts: []
+  };
+
+  const DEFAULT_TIMER = {
+    status: "idle",
+    durationMin: 25,
+    remainingMs: 25 * 60 * 1000,
+    endAt: null,
+    taskId: null,
+    taskText: "",
+    soundEnabled: true,
+    sessionId: null
   };
 
   const memoryFallback = new Map();
@@ -61,10 +75,26 @@
       emptyTitle: "All clear",
       emptyDesc: "Add a task above, or press Ctrl+Shift+K and type t <task>.",
       emptyDescMac: "Add a task above, or press Cmd+Shift+K and type t <task>.",
-      logSummary: (created, completed) => `${created} created · ${completed} completed`,
+      logSummary: (created, completed, focused = 0) =>
+        focused > 0
+          ? `${created} created · ${completed} completed · ${focused} focused`
+          : `${created} created · ${completed} completed`,
       logCreated: "Created",
       logCompleted: "Completed",
+      logFocused: (min) => `Focused ${min}m`,
       logEmpty: "No activity recorded yet.",
+      focusSessionDefault: "Focus Session",
+      timerStart: "Start",
+      timerPause: "Pause",
+      timerResume: "Resume",
+      timerReset: "Reset",
+      timerRestart: "Restart",
+      timerDismiss: "Dismiss",
+      timerCompleteMsg: (min) => `${min}m focus complete!`,
+      timerSoundOnAria: "Mute completion chime",
+      timerSoundOffAria: "Unmute completion chime",
+      timerUnbindAria: "Clear linked task",
+      startTaskTimerAria: "Start focus timer for this task",
       markDoneAria: "Mark as done",
       markUndoneAria: "Mark as active",
       focusOnAria: "Pin to Focus",
@@ -105,10 +135,26 @@
       emptyTitle: "タスクはありません",
       emptyDesc: "上の入力欄から追加、または Ctrl+Shift+K で t <タスク> と入力できます。",
       emptyDescMac: "上の入力欄から追加、または Cmd+Shift+K で t <タスク> と入力できます。",
-      logSummary: (created, completed) => `作成 ${created}件 · 完了 ${completed}件`,
+      logSummary: (created, completed, focused = 0) =>
+        focused > 0
+          ? `作成 ${created}件 · 完了 ${completed}件 · 集中 ${focused}回`
+          : `作成 ${created}件 · 完了 ${completed}件`,
       logCreated: "作成",
       logCompleted: "完了",
+      logFocused: (min) => `集中 ${min}分`,
       logEmpty: "まだアクティビティ記録がありません。",
+      focusSessionDefault: "フォーカスセッション",
+      timerStart: "開始",
+      timerPause: "一時停止",
+      timerResume: "再開",
+      timerReset: "リセット",
+      timerRestart: "もう一度",
+      timerDismiss: "閉じる",
+      timerCompleteMsg: (min) => `${min}分のフォーカス完了！`,
+      timerSoundOnAria: "完了チャイムをミュート",
+      timerSoundOffAria: "完了チャイムをオン",
+      timerUnbindAria: "タスク紐づけを解除",
+      startTaskTimerAria: "このタスクでフォーカスタイマーを開始",
       markDoneAria: "完了にする",
       markUndoneAria: "未完了に戻す",
       focusOnAria: "フォーカスに固定",
@@ -143,6 +189,8 @@
   const state = {
     todos: [],
     settings: { ...DEFAULT_SETTINGS, disabledHosts: [] },
+    timer: { ...DEFAULT_TIMER },
+    focusLogs: [],
     lang: resolveFallbackLang(),
     isOpen: false,
     activeTab: "tasks", // "tasks" | "log"
@@ -227,6 +275,136 @@
       return `todo_${crypto.randomUUID()}`;
     }
     return `todo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function clampTimerDurationMin(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return DEFAULT_TIMER.durationMin;
+    return Math.min(Math.max(Math.round(num), 1), 180);
+  }
+
+  function generateFocusSessionId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `focus_${crypto.randomUUID()}`;
+    }
+    return `focus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function normalizeTodoTimer(raw) {
+    if (!raw || typeof raw !== "object") {
+      return { ...DEFAULT_TIMER };
+    }
+    const validStatuses = ["idle", "running", "paused", "completed"];
+    let status = validStatuses.includes(raw.status) ? raw.status : "idle";
+    const durationMin = clampTimerDurationMin(raw.durationMin);
+    const defaultMs = durationMin * 60 * 1000;
+
+    let endAt = null;
+    if (status === "running") {
+      if (typeof raw.endAt === "number" && Number.isFinite(raw.endAt) && raw.endAt > 0) {
+        endAt = raw.endAt;
+      } else {
+        status = "idle";
+      }
+    }
+
+    const rawRemaining = Number(raw.remainingMs);
+    let remainingMs;
+    if (status === "completed") {
+      remainingMs = 0;
+    } else if (Number.isFinite(rawRemaining) && rawRemaining >= 0) {
+      remainingMs = Math.round(rawRemaining);
+    } else {
+      remainingMs = defaultMs;
+    }
+
+    return {
+      status,
+      durationMin,
+      remainingMs,
+      endAt,
+      taskId: typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : null,
+      taskText: typeof raw.taskText === "string" ? raw.taskText.trim() : "",
+      soundEnabled: raw.soundEnabled !== false,
+      sessionId: typeof raw.sessionId === "string" && raw.sessionId.trim() ? raw.sessionId.trim() : null
+    };
+  }
+
+  function getTimerRemainingMs(timer, now = Date.now()) {
+    if (!timer || typeof timer !== "object") return DEFAULT_TIMER.remainingMs;
+    if (timer.status === "completed") return 0;
+    if (timer.status === "running") {
+      if (typeof timer.endAt === "number" && Number.isFinite(timer.endAt)) {
+        return Math.max(0, timer.endAt - now);
+      }
+      return Math.max(0, Number(timer.remainingMs) || 0);
+    }
+    const rawRemaining = Number(timer.remainingMs);
+    if (Number.isFinite(rawRemaining) && rawRemaining >= 0) {
+      return rawRemaining;
+    }
+    return clampTimerDurationMin(timer.durationMin) * 60 * 1000;
+  }
+
+  function formatTimerBadge(remainingMs) {
+    const ms = Math.max(0, Number(remainingMs) || 0);
+    if (ms >= 60000) {
+      return `${Math.ceil(ms / 60000)}m`;
+    }
+    const secs = Math.ceil(ms / 1000);
+    if (secs >= 60) {
+      return `${Math.ceil(secs / 60)}m`;
+    }
+    return `00:${String(secs).padStart(2, "0")}`;
+  }
+
+  function formatTimerClock(remainingMs) {
+    const ms = Math.max(0, Number(remainingMs) || 0);
+    const totalSec = Math.ceil(ms / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function sanitizeFocusLogEntry(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const sessionId =
+      typeof raw.sessionId === "string" && raw.sessionId.trim() ? raw.sessionId.trim() : "";
+    const id =
+      typeof raw.id === "string" && raw.id.trim()
+        ? raw.id.trim()
+        : sessionId
+          ? `focus_log_${sessionId}`
+          : generateFocusSessionId();
+    const durationMin = clampTimerDurationMin(raw.durationMin);
+    const text = typeof raw.text === "string" ? raw.text.trim() : "";
+    const ts =
+      typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) && raw.timestamp > 0
+        ? raw.timestamp
+        : typeof raw.ts === "number" && Number.isFinite(raw.ts) && raw.ts > 0
+          ? raw.ts
+          : Date.now();
+    return {
+      id,
+      sessionId: sessionId || id,
+      taskId: typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : null,
+      text,
+      durationMin,
+      timestamp: ts
+    };
+  }
+
+  function dedupeFocusLogs(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const clean = [];
+    const seen = new Set();
+    for (const entry of rawList) {
+      const sanitized = sanitizeFocusLogEntry(entry);
+      if (!sanitized || seen.has(sanitized.sessionId)) continue;
+      seen.add(sanitized.sessionId);
+      clean.push(sanitized);
+    }
+    return clean;
   }
 
   function computeSnapPosition(x, y, w, h) {
@@ -336,12 +514,258 @@
     await storageSet({ [TODO_SETTINGS_KEY]: next });
   }
 
+  async function persistTimer(nextOrPatch) {
+    const next = normalizeTodoTimer({
+      ...state.timer,
+      ...(nextOrPatch && typeof nextOrPatch === "object" ? nextOrPatch : {})
+    });
+    state.timer = next;
+    await storageSet({ [TODO_TIMER_KEY]: next });
+    syncTimerInterval();
+  }
+
+  async function startFocusTimer({ durationMin, taskId, taskText } = {}) {
+    const nextMin =
+      durationMin !== undefined ? clampTimerDurationMin(durationMin) : state.timer.durationMin;
+    const remMs = nextMin * 60 * 1000;
+    const now = Date.now();
+    await persistTimer({
+      status: "running",
+      durationMin: nextMin,
+      remainingMs: remMs,
+      endAt: now + remMs,
+      taskId: typeof taskId === "string" && taskId.trim() ? taskId.trim() : null,
+      taskText: typeof taskText === "string" ? taskText.trim() : "",
+      sessionId: generateFocusSessionId()
+    });
+    renderAll();
+  }
+
+  async function pauseFocusTimer() {
+    if (state.timer.status !== "running") return;
+    const remMs = getTimerRemainingMs(state.timer, Date.now());
+    if (remMs <= 0) {
+      await handleTimerExpired();
+      return;
+    }
+    await persistTimer({
+      status: "paused",
+      remainingMs: remMs,
+      endAt: null
+    });
+    renderAll();
+  }
+
+  async function resumeFocusTimer() {
+    if (state.timer.status !== "paused") return;
+    const remMs = getTimerRemainingMs(state.timer, Date.now());
+    if (remMs <= 0) {
+      await handleTimerExpired();
+      return;
+    }
+    const now = Date.now();
+    await persistTimer({
+      status: "running",
+      remainingMs: remMs,
+      endAt: now + remMs
+    });
+    renderAll();
+  }
+
+  async function resetFocusTimer(durationMin) {
+    const nextMin =
+      durationMin !== undefined ? clampTimerDurationMin(durationMin) : state.timer.durationMin;
+    await persistTimer({
+      status: "idle",
+      durationMin: nextMin,
+      remainingMs: nextMin * 60 * 1000,
+      endAt: null,
+      sessionId: null
+    });
+    renderAll();
+  }
+
+  async function toggleTimerSound() {
+    await persistTimer({
+      soundEnabled: !state.timer.soundEnabled
+    });
+    renderTimerBar();
+  }
+
+  async function unbindTimerTask() {
+    await persistTimer({
+      taskId: null,
+      taskText: ""
+    });
+    renderAll();
+  }
+
+  function playGentleChime(sessionId) {
+    if (sessionId && chimePlayedSessionIds.has(sessionId)) return;
+    if (sessionId) chimePlayedSessionIds.add(sessionId);
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (typeof AudioCtx !== "function") return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const playTone = (freq, startOffset, durationSec) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(0.0001, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + startOffset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + durationSec);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + durationSec + 0.02);
+      };
+
+      playTone(523.25, 0, 0.35);
+      playTone(659.25, 0.16, 0.45);
+
+      setTimeout(() => {
+        try {
+          ctx.close?.();
+        } catch {}
+      }, 1000);
+    } catch {}
+  }
+
+  async function handleTimerExpired() {
+    const sessionId = state.timer.sessionId;
+    if (completingSessionId && completingSessionId === sessionId) return;
+    completingSessionId = sessionId || "__completing__";
+
+    try {
+      if (typeof document !== "undefined" && document.hidden) {
+        await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 200)));
+      }
+
+      const fresh = await storageGet([TODO_TIMER_KEY, TODO_FOCUS_LOG_KEY]);
+      const latestTimer = normalizeTodoTimer(fresh?.[TODO_TIMER_KEY] || state.timer);
+      if (latestTimer.status !== "running") {
+        state.timer = latestTimer;
+        if (Array.isArray(fresh?.[TODO_FOCUS_LOG_KEY])) {
+          state.focusLogs = dedupeFocusLogs(fresh[TODO_FOCUS_LOG_KEY]);
+        }
+        syncTimerInterval();
+        renderAll();
+        return;
+      }
+
+      const now = Date.now();
+      const activeSessionId = latestTimer.sessionId || generateFocusSessionId();
+      const completedTimer = normalizeTodoTimer({
+        ...latestTimer,
+        status: "completed",
+        remainingMs: 0,
+        endAt: null
+      });
+
+      const existingLogs = Array.isArray(fresh?.[TODO_FOCUS_LOG_KEY])
+        ? dedupeFocusLogs(fresh[TODO_FOCUS_LOG_KEY])
+        : dedupeFocusLogs(state.focusLogs);
+
+      const alreadyLogged = existingLogs.some((entry) => entry.sessionId === activeSessionId);
+      const nextLogs = alreadyLogged
+        ? existingLogs
+        : [
+            {
+              id: `focus_log_${activeSessionId}`,
+              sessionId: activeSessionId,
+              taskId: latestTimer.taskId,
+              text: latestTimer.taskText || "",
+              durationMin: latestTimer.durationMin,
+              timestamp: now
+            },
+            ...existingLogs
+          ].slice(0, 200);
+
+      state.timer = completedTimer;
+      state.focusLogs = nextLogs;
+      syncTimerInterval();
+
+      const toSave = { [TODO_TIMER_KEY]: completedTimer };
+      if (!alreadyLogged) {
+        toSave[TODO_FOCUS_LOG_KEY] = nextLogs;
+      }
+      await storageSet(toSave);
+
+      if (completedTimer.soundEnabled && typeof document !== "undefined" && !document.hidden) {
+        playGentleChime(activeSessionId);
+      }
+      renderAll();
+    } finally {
+      completingSessionId = null;
+    }
+  }
+
+  function stopTimerInterval() {
+    if (timerIntervalId !== null) {
+      if (typeof clearInterval === "function") {
+        clearInterval(timerIntervalId);
+      }
+      timerIntervalId = null;
+    }
+  }
+
+  function updateTimerDisplayOnly(remMs) {
+    if (handleTimerEl && (state.timer.status === "running" || state.timer.status === "paused")) {
+      handleTimerEl.textContent = formatTimerBadge(remMs);
+    }
+    if (timerClockEl) {
+      timerClockEl.textContent = formatTimerClock(remMs);
+    }
+  }
+
+  function onTimerTick() {
+    if (state.timer.status !== "running") {
+      stopTimerInterval();
+      return;
+    }
+    const remMs = getTimerRemainingMs(state.timer, Date.now());
+    if (remMs <= 0) {
+      stopTimerInterval();
+      handleTimerExpired().catch(() => {});
+      return;
+    }
+    updateTimerDisplayOnly(remMs);
+  }
+
+  function syncTimerInterval() {
+    if (state.timer.status === "running") {
+      if (getTimerRemainingMs(state.timer, Date.now()) <= 0) {
+        stopTimerInterval();
+        handleTimerExpired().catch(() => {});
+        return;
+      }
+      if (timerIntervalId === null && typeof setInterval === "function") {
+        timerIntervalId = setInterval(() => {
+          onTimerTick();
+        }, 1000);
+      }
+    } else {
+      stopTimerInterval();
+    }
+  }
+
   async function loadInitialState() {
-    const res = await storageGet([TODO_ITEMS_KEY, TODO_SETTINGS_KEY, LANG_KEY]);
+    const res = await storageGet([
+      TODO_ITEMS_KEY,
+      TODO_SETTINGS_KEY,
+      TODO_TIMER_KEY,
+      TODO_FOCUS_LOG_KEY,
+      LANG_KEY
+    ]);
     if (Array.isArray(res?.[TODO_ITEMS_KEY])) {
       state.todos = res[TODO_ITEMS_KEY].map(sanitizeTodoItem).filter(Boolean);
     }
     state.settings = normalizeSettings(res?.[TODO_SETTINGS_KEY]);
+    state.timer = normalizeTodoTimer(res?.[TODO_TIMER_KEY]);
+    state.focusLogs = dedupeFocusLogs(res?.[TODO_FOCUS_LOG_KEY]);
     if (res?.[LANG_KEY] === "ja" || res?.[LANG_KEY] === "en") {
       state.lang = res[LANG_KEY];
     }
@@ -447,6 +871,51 @@
     return createSvg([
       { tag: "line", attrs: { x1: "12", y1: "5", x2: "12", y2: "19" } },
       { tag: "line", attrs: { x1: "5", y1: "12", x2: "19", y2: "12" } }
+    ], size);
+  }
+
+  function iconPlay(size = 12) {
+    const svg = createSvg([
+      { tag: "polygon", attrs: { points: "6 3 20 12 6 21 6 3" } }
+    ], size);
+    svg.setAttribute("fill", "currentColor");
+    return svg;
+  }
+
+  function iconPause(size = 12) {
+    return createSvg([
+      { tag: "rect", attrs: { x: "6", y: "4", width: "4", height: "16" } },
+      { tag: "rect", attrs: { x: "14", y: "4", width: "4", height: "16" } }
+    ], size);
+  }
+
+  function iconRotateCcw(size = 12) {
+    return createSvg([
+      { tag: "polyline", attrs: { points: "1 4 1 10 7 10" } },
+      { tag: "path", attrs: { d: "M3.51 15a9 9 0 1 0 2.13-9.36L1 10" } }
+    ], size);
+  }
+
+  function iconTimer(size = 13) {
+    return createSvg([
+      { tag: "circle", attrs: { cx: "12", cy: "13", r: "8" } },
+      { tag: "path", attrs: { d: "M12 9v4l2 2" } },
+      { tag: "path", attrs: { d: "M9 2h6" } }
+    ], size);
+  }
+
+  function iconVolumeOn(size = 13) {
+    return createSvg([
+      { tag: "polygon", attrs: { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" } },
+      { tag: "path", attrs: { d: "M15.54 8.46a5 5 0 0 1 0 7.07" } }
+    ], size);
+  }
+
+  function iconVolumeOff(size = 13) {
+    return createSvg([
+      { tag: "polygon", attrs: { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" } },
+      { tag: "line", attrs: { x1: "22", y1: "9", x2: "16", y2: "15" } },
+      { tag: "line", attrs: { x1: "16", y1: "9", x2: "22", y2: "15" } }
     ], size);
   }
 
@@ -567,7 +1036,8 @@
     }
     .pt-todo-handle.edge-right {
       flex-direction: column;
-      width: 28px;
+      width: auto;
+      min-width: 28px;
       min-height: 48px;
       padding: 8px 4px;
       border-right: none;
@@ -575,7 +1045,8 @@
     }
     .pt-todo-handle.edge-left {
       flex-direction: column;
-      width: 28px;
+      width: auto;
+      min-width: 28px;
       min-height: 48px;
       padding: 8px 4px;
       border-left: none;
@@ -600,6 +1071,14 @@
     .pt-todo-handle.is-hidden {
       display: none !important;
     }
+    .pt-todo-handle.is-timer-running {
+      opacity: 0.78;
+      border-color: var(--pt-focus);
+    }
+    .pt-todo-handle.is-timer-paused {
+      opacity: 0.65;
+      border-color: var(--pt-border);
+    }
     .pt-todo-handle-icon {
       display: inline-flex;
       color: var(--pt-accent);
@@ -617,6 +1096,24 @@
       font-size: 10px;
       font-weight: 700;
       line-height: 1;
+    }
+    .pt-todo-handle-timer {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 4px;
+      border-radius: 999px;
+      background: var(--pt-focus-soft);
+      color: var(--pt-focus);
+      font-size: 9.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+      white-space: nowrap;
+    }
+    .pt-todo-handle.is-timer-paused .pt-todo-handle-timer {
+      background: var(--pt-bg-subtle);
+      color: var(--pt-muted);
     }
 
     /* Drawer Panel */
@@ -1152,6 +1649,10 @@
       background: var(--pt-success-soft);
       color: var(--pt-success);
     }
+    .pt-log-badge.is-focused {
+      background: var(--pt-focus-soft);
+      color: var(--pt-focus);
+    }
     .pt-log-text {
       color: var(--pt-text);
       word-break: break-word;
@@ -1163,6 +1664,143 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+
+    /* Compact Focus Timer Bar */
+    .pt-timer-bar {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .pt-timer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .pt-timer-task {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex: 1;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--pt-muted);
+    }
+    .pt-timer-task.has-task {
+      color: var(--pt-focus);
+    }
+    .pt-timer-task-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .pt-timer-presets {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .pt-timer-preset {
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg);
+      color: var(--pt-muted);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .pt-timer-preset:hover {
+      color: var(--pt-text);
+      border-color: var(--pt-focus);
+    }
+    .pt-timer-preset.is-active {
+      background: var(--pt-focus-soft);
+      color: var(--pt-focus);
+      border-color: var(--pt-focus);
+    }
+    .pt-timer-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pt-timer-clock {
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+      color: var(--pt-text);
+      line-height: 1.1;
+    }
+    .pt-timer-bar.is-running .pt-timer-clock {
+      color: var(--pt-focus);
+    }
+    .pt-timer-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .pt-timer-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .pt-timer-btn:hover {
+      background: var(--pt-bg-hover);
+    }
+    .pt-timer-btn.is-primary {
+      border-color: transparent;
+      background: var(--pt-focus);
+      color: #ffffff;
+    }
+    .pt-timer-btn.is-primary:hover {
+      filter: brightness(1.06);
+    }
+    .pt-timer-complete {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--pt-success-soft);
+      color: var(--pt-success);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .pt-timer-complete-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pt-task-row.is-timer-bound {
+      border-color: rgba(217, 119, 6, 0.35);
+    }
+    .pt-icon-btn.is-timer-active {
+      background: var(--pt-focus-soft);
+      color: var(--pt-focus);
+    }
   `;
 
   // DOM References
@@ -1171,6 +1809,7 @@
   let handleEl = null;
   let handleIconEl = null;
   let handleBadgeEl = null;
+  let handleTimerEl = null;
   let drawerEl = null;
   let titleEl = null;
   let countBadgeEl = null;
@@ -1186,9 +1825,14 @@
   let composerAttachBtn = null;
   let composerAddBtn = null;
   let attachedChipEl = null;
+  let timerBarEl = null;
+  let timerClockEl = null;
   let drawerBodyEl = null;
 
   let hoverOpenTimer = null;
+  let timerIntervalId = null;
+  let completingSessionId = null;
+  const chimePlayedSessionIds = new Set();
   let dragState = null;
   let justDraggedAt = 0;
 
@@ -1281,6 +1925,20 @@
     } else {
       handleBadgeEl.style.display = "none";
       countBadgeEl.style.display = "none";
+    }
+
+    if (handleTimerEl && handleEl) {
+      const isRunning = state.timer.status === "running";
+      const isPaused = state.timer.status === "paused";
+      handleEl.classList.toggle("is-timer-running", isRunning);
+      handleEl.classList.toggle("is-timer-paused", isPaused);
+      if (isRunning || isPaused) {
+        handleTimerEl.textContent = formatTimerBadge(getTimerRemainingMs(state.timer));
+        handleTimerEl.style.display = "inline-flex";
+      } else {
+        handleTimerEl.textContent = "";
+        handleTimerEl.style.display = "none";
+      }
     }
   }
 
@@ -1493,10 +2151,190 @@
     composerInput.focus();
   }
 
+  function renderTimerBar() {
+    if (!timerBarEl) return;
+    const l = getL();
+    if (state.activeTab !== "tasks") {
+      timerBarEl.style.display = "none";
+      timerClockEl = null;
+      return;
+    }
+    timerBarEl.style.display = "flex";
+    timerBarEl.classList.toggle("is-running", state.timer.status === "running");
+    timerBarEl.replaceChildren();
+    timerClockEl = null;
+
+    // Top row: Bound task label + presets + sound toggle
+    const topRow = document.createElement("div");
+    topRow.className = "pt-timer-top";
+
+    const taskChip = document.createElement("div");
+    const hasTask = Boolean(state.timer.taskText);
+    taskChip.className = `pt-timer-task${hasTask ? " has-task" : ""}`;
+    taskChip.appendChild(iconTimer(12));
+    const taskLabel = document.createElement("span");
+    taskLabel.className = "pt-timer-task-label";
+    taskLabel.textContent = hasTask ? state.timer.taskText : l.focusSessionDefault;
+    taskChip.appendChild(taskLabel);
+
+    if (hasTask) {
+      const unbindBtn = document.createElement("button");
+      unbindBtn.type = "button";
+      unbindBtn.className = "pt-icon-btn";
+      unbindBtn.style.width = "18px";
+      unbindBtn.style.height = "18px";
+      unbindBtn.title = l.timerUnbindAria;
+      unbindBtn.setAttribute("aria-label", l.timerUnbindAria);
+      unbindBtn.appendChild(iconClose(11));
+      unbindBtn.addEventListener("click", () => {
+        unbindTimerTask();
+      });
+      taskChip.appendChild(unbindBtn);
+    }
+
+    const presetsWrap = document.createElement("div");
+    presetsWrap.className = "pt-timer-presets";
+    for (const min of TIMER_PRESETS_MIN) {
+      const presetBtn = document.createElement("button");
+      presetBtn.type = "button";
+      presetBtn.className = `pt-timer-preset${state.timer.durationMin === min ? " is-active" : ""}`;
+      presetBtn.textContent = `${min}m`;
+      presetBtn.addEventListener("click", () => {
+        resetFocusTimer(min);
+      });
+      presetsWrap.appendChild(presetBtn);
+    }
+
+    const soundBtn = document.createElement("button");
+    soundBtn.type = "button";
+    soundBtn.className = `pt-icon-btn${state.timer.soundEnabled ? " is-active" : ""}`;
+    soundBtn.style.width = "22px";
+    soundBtn.style.height = "22px";
+    soundBtn.title = state.timer.soundEnabled ? l.timerSoundOnAria : l.timerSoundOffAria;
+    soundBtn.setAttribute("aria-label", soundBtn.title);
+    soundBtn.appendChild(state.timer.soundEnabled ? iconVolumeOn(12) : iconVolumeOff(12));
+    soundBtn.addEventListener("click", () => {
+      toggleTimerSound();
+    });
+    presetsWrap.appendChild(soundBtn);
+
+    topRow.appendChild(taskChip);
+    topRow.appendChild(presetsWrap);
+    timerBarEl.appendChild(topRow);
+
+    if (state.timer.status === "completed") {
+      const banner = document.createElement("div");
+      banner.className = "pt-timer-complete";
+
+      const msg = document.createElement("span");
+      msg.textContent = l.timerCompleteMsg(state.timer.durationMin);
+
+      const completeActions = document.createElement("div");
+      completeActions.className = "pt-timer-complete-actions";
+
+      const restartBtn = document.createElement("button");
+      restartBtn.type = "button";
+      restartBtn.className = "pt-timer-btn is-primary";
+      restartBtn.textContent = l.timerRestart;
+      restartBtn.addEventListener("click", () => {
+        startFocusTimer({
+          durationMin: state.timer.durationMin,
+          taskId: state.timer.taskId,
+          taskText: state.timer.taskText
+        });
+      });
+
+      const dismissBtn = document.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "pt-timer-btn";
+      dismissBtn.textContent = l.timerDismiss;
+      dismissBtn.addEventListener("click", () => {
+        resetFocusTimer(state.timer.durationMin);
+      });
+
+      completeActions.appendChild(restartBtn);
+      completeActions.appendChild(dismissBtn);
+      banner.appendChild(msg);
+      banner.appendChild(completeActions);
+      timerBarEl.appendChild(banner);
+      return;
+    }
+
+    // Main row: Digital clock + Start/Pause/Resume + Reset
+    const mainRow = document.createElement("div");
+    mainRow.className = "pt-timer-main";
+
+    timerClockEl = document.createElement("div");
+    timerClockEl.className = "pt-timer-clock";
+    timerClockEl.textContent = formatTimerClock(getTimerRemainingMs(state.timer));
+
+    const controls = document.createElement("div");
+    controls.className = "pt-timer-controls";
+
+    const primaryBtn = document.createElement("button");
+    primaryBtn.type = "button";
+    primaryBtn.className = "pt-timer-btn is-primary";
+
+    if (state.timer.status === "running") {
+      primaryBtn.appendChild(iconPause(11));
+      const lbl = document.createElement("span");
+      lbl.textContent = l.timerPause;
+      primaryBtn.appendChild(lbl);
+      primaryBtn.addEventListener("click", () => {
+        pauseFocusTimer();
+      });
+    } else if (state.timer.status === "paused") {
+      primaryBtn.appendChild(iconPlay(11));
+      const lbl = document.createElement("span");
+      lbl.textContent = l.timerResume;
+      primaryBtn.appendChild(lbl);
+      primaryBtn.addEventListener("click", () => {
+        resumeFocusTimer();
+      });
+    } else {
+      primaryBtn.appendChild(iconPlay(11));
+      const lbl = document.createElement("span");
+      lbl.textContent = l.timerStart;
+      primaryBtn.appendChild(lbl);
+      primaryBtn.addEventListener("click", () => {
+        startFocusTimer({
+          durationMin: state.timer.durationMin,
+          taskId: state.timer.taskId,
+          taskText: state.timer.taskText
+        });
+      });
+    }
+    controls.appendChild(primaryBtn);
+
+    if (state.timer.status === "running" || state.timer.status === "paused") {
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "pt-timer-btn";
+      resetBtn.title = l.timerReset;
+      resetBtn.setAttribute("aria-label", l.timerReset);
+      resetBtn.appendChild(iconRotateCcw(11));
+      const resetLbl = document.createElement("span");
+      resetLbl.textContent = l.timerReset;
+      resetBtn.appendChild(resetLbl);
+      resetBtn.addEventListener("click", () => {
+        resetFocusTimer(state.timer.durationMin);
+      });
+      controls.appendChild(resetBtn);
+    }
+
+    mainRow.appendChild(timerClockEl);
+    mainRow.appendChild(controls);
+    timerBarEl.appendChild(mainRow);
+  }
+
   function createTaskRow(item) {
     const l = getL();
+    const isBoundActive =
+      !item.done &&
+      state.timer.taskId === item.id &&
+      (state.timer.status === "running" || state.timer.status === "paused");
     const row = document.createElement("div");
-    row.className = `pt-task-row${item.focus && !item.done ? " is-focus" : ""}${item.done ? " is-done" : ""}`;
+    row.className = `pt-task-row${item.focus && !item.done ? " is-focus" : ""}${isBoundActive ? " is-timer-bound" : ""}${item.done ? " is-done" : ""}`;
 
     const checkbox = document.createElement("button");
     checkbox.type = "button";
@@ -1604,6 +2442,21 @@
     actions.className = `pt-task-actions${item.focus && !item.done ? " has-active-focus" : ""}`;
 
     if (!item.done) {
+      const timerBtn = document.createElement("button");
+      timerBtn.type = "button";
+      timerBtn.className = `pt-icon-btn pt-task-timer-btn${isBoundActive ? " is-timer-active" : ""}`;
+      timerBtn.title = l.startTaskTimerAria;
+      timerBtn.setAttribute("aria-label", l.startTaskTimerAria);
+      timerBtn.appendChild(iconPlay(11));
+      timerBtn.addEventListener("click", () => {
+        startFocusTimer({
+          durationMin: state.timer.durationMin || 25,
+          taskId: item.id,
+          taskText: item.text
+        });
+      });
+      actions.appendChild(timerBtn);
+
       const focusBtn = document.createElement("button");
       focusBtn.type = "button";
       focusBtn.className = `pt-icon-btn${item.focus ? " is-focus-active" : ""}`;
@@ -1760,6 +2613,7 @@
     const events = [];
     let createdCount = 0;
     let completedCount = 0;
+    let focusedCount = 0;
 
     for (const item of state.todos) {
       if (typeof item.createdAt === "number" && Number.isFinite(item.createdAt)) {
@@ -1780,15 +2634,28 @@
       }
     }
 
+    for (const entry of dedupeFocusLogs(state.focusLogs)) {
+      focusedCount++;
+      events.push({
+        type: "focused",
+        text: entry.text || l.focusSessionDefault,
+        durationMin: entry.durationMin,
+        ts: entry.timestamp
+      });
+    }
+
     events.sort((a, b) => {
       if (b.ts !== a.ts) return b.ts - a.ts;
       if (a.type === b.type) return 0;
-      return a.type === "completed" ? -1 : 1;
+      if (a.type === "completed") return -1;
+      if (b.type === "completed") return 1;
+      if (a.type === "focused") return -1;
+      return 1;
     });
 
     const summary = document.createElement("div");
     summary.className = "pt-log-summary";
-    summary.textContent = l.logSummary(createdCount, completedCount);
+    summary.textContent = l.logSummary(createdCount, completedCount, focusedCount);
     drawerBodyEl.appendChild(summary);
 
     if (events.length === 0) {
@@ -1811,8 +2678,16 @@
       left.className = "pt-log-left";
 
       const badge = document.createElement("span");
-      badge.className = `pt-log-badge ${ev.type === "completed" ? "is-completed" : "is-created"}`;
-      badge.textContent = ev.type === "completed" ? l.logCompleted : l.logCreated;
+      if (ev.type === "completed") {
+        badge.className = "pt-log-badge is-completed";
+        badge.textContent = l.logCompleted;
+      } else if (ev.type === "focused") {
+        badge.className = "pt-log-badge is-focused";
+        badge.textContent = l.logFocused(ev.durationMin);
+      } else {
+        badge.className = "pt-log-badge is-created";
+        badge.textContent = l.logCreated;
+      }
 
       const textEl = document.createElement("span");
       textEl.className = "pt-log-text";
@@ -1850,6 +2725,7 @@
     renderHeader();
     renderSettingsPopover();
     renderComposer();
+    renderTimerBar();
     renderBody();
   }
 
@@ -1912,8 +2788,12 @@
     handleBadgeEl = document.createElement("span");
     handleBadgeEl.className = "pt-todo-handle-badge";
     handleBadgeEl.style.display = "none";
+    handleTimerEl = document.createElement("span");
+    handleTimerEl.className = "pt-todo-handle-timer";
+    handleTimerEl.style.display = "none";
     handleEl.appendChild(handleIconEl);
     handleEl.appendChild(handleBadgeEl);
+    handleEl.appendChild(handleTimerEl);
 
     // Handle pointer drag + snap
     handleEl.addEventListener("pointerdown", (e) => {
@@ -2041,6 +2921,7 @@
       state.activeTab = "tasks";
       renderHeader();
       renderComposer();
+      renderTimerBar();
       renderBody();
     });
 
@@ -2052,6 +2933,7 @@
       state.activeTab = "log";
       renderHeader();
       renderComposer();
+      renderTimerBar();
       renderBody();
     });
     tabs.appendChild(tasksTabBtn);
@@ -2154,6 +3036,11 @@
     composerEl.appendChild(attachedChipEl);
     drawerEl.appendChild(composerEl);
 
+    // Compact Focus Timer Bar
+    timerBarEl = document.createElement("div");
+    timerBarEl.className = "pt-timer-bar";
+    drawerEl.appendChild(timerBarEl);
+
     // Scrollable Body
     drawerBodyEl = document.createElement("div");
     drawerBodyEl.className = "pt-drawer-body";
@@ -2228,6 +3115,15 @@
         state.settings = normalizeSettings(changes[TODO_SETTINGS_KEY].newValue);
         changed = true;
       }
+      if (changes[TODO_TIMER_KEY]) {
+        state.timer = normalizeTodoTimer(changes[TODO_TIMER_KEY].newValue);
+        syncTimerInterval();
+        changed = true;
+      }
+      if (changes[TODO_FOCUS_LOG_KEY]) {
+        state.focusLogs = dedupeFocusLogs(changes[TODO_FOCUS_LOG_KEY].newValue);
+        changed = true;
+      }
       if (changes[LANG_KEY]) {
         const nextLang = changes[LANG_KEY].newValue;
         if (nextLang === "ja" || nextLang === "en") {
@@ -2241,6 +3137,12 @@
       }
     });
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.timer.status === "running") {
+      onTimerTick();
+    }
+  });
 
   // Background command / runtime messaging
   if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
@@ -2267,6 +3169,7 @@
   async function init() {
     await loadInitialState();
     mountUi();
+    syncTimerInterval();
     renderAll();
   }
 

@@ -93,6 +93,23 @@ export async function getDictSettings() {
   if (!["all", "free", "paid"].includes(merged.modelTierFilter)) {
     merged.modelTierFilter = "all";
   }
+  merged.ttsEngine = merged.ttsEngine === "server" ? "server" : "browser";
+  merged.ttsBrowserVoiceEn = typeof merged.ttsBrowserVoiceEn === "string" ? merged.ttsBrowserVoiceEn : "";
+  merged.ttsBrowserVoiceJa = typeof merged.ttsBrowserVoiceJa === "string" ? merged.ttsBrowserVoiceJa : "";
+  merged.ttsServerUrl = (typeof merged.ttsServerUrl === "string" && merged.ttsServerUrl.trim())
+    ? merged.ttsServerUrl.trim()
+    : DEFAULT_DICT_SETTINGS.ttsServerUrl;
+  merged.ttsServerVoiceEn = (typeof merged.ttsServerVoiceEn === "string" && merged.ttsServerVoiceEn.trim())
+    ? merged.ttsServerVoiceEn.trim()
+    : DEFAULT_DICT_SETTINGS.ttsServerVoiceEn;
+  merged.ttsServerVoiceJa = (typeof merged.ttsServerVoiceJa === "string" && merged.ttsServerVoiceJa.trim())
+    ? merged.ttsServerVoiceJa.trim()
+    : DEFAULT_DICT_SETTINGS.ttsServerVoiceJa;
+  merged.ttsServerModel = (typeof merged.ttsServerModel === "string" && merged.ttsServerModel.trim())
+    ? merged.ttsServerModel.trim()
+    : DEFAULT_DICT_SETTINGS.ttsServerModel;
+  const parsedSpeed = Number(merged.ttsSpeed);
+  merged.ttsSpeed = Number.isFinite(parsedSpeed) ? Math.min(2.0, Math.max(0.5, parsedSpeed)) : DEFAULT_DICT_SETTINGS.ttsSpeed;
   return merged;
 }
 
@@ -101,12 +118,22 @@ export async function getDictSettings() {
  */
 export async function saveDictSettings(patch) {
   const current = await getDictSettings();
+  const safePatch = patch && typeof patch === "object" ? { ...patch } : {};
+  if (safePatch.ttsEngine !== undefined) {
+    safePatch.ttsEngine = safePatch.ttsEngine === "server" ? "server" : "browser";
+  }
+  if (safePatch.ttsSpeed !== undefined) {
+    const parsedSpeed = Number(safePatch.ttsSpeed);
+    safePatch.ttsSpeed = Number.isFinite(parsedSpeed)
+      ? Math.min(2.0, Math.max(0.5, parsedSpeed))
+      : current.ttsSpeed;
+  }
   const updated = {
     ...current,
-    ...patch,
+    ...safePatch,
     installedPacks: {
       ...current.installedPacks,
-      ...(patch.installedPacks || {})
+      ...(safePatch.installedPacks || {})
     }
   };
   await setStorageItem(DICT_SETTINGS_STORAGE_KEY, updated);
@@ -655,6 +682,238 @@ export async function translateWithAi({ text, targetLang, contextSentence = "", 
     provider,
     model
   };
+}
+
+/**
+ * Normalize and validate an OpenAI-compatible local/self-hosted TTS endpoint URL.
+ */
+export function normalizeTtsEndpoint(rawUrl) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!trimmed) {
+    throw new Error("TTS server URL is required.");
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Invalid TTS server URL.");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("TTS server URL must use http:// or https://.");
+  }
+  if (!parsed.hostname) {
+    throw new Error("TTS server URL must include a hostname.");
+  }
+
+  let basePath = parsed.pathname.replace(/\/+$/, "");
+  if (basePath.endsWith("/v1/audio/speech")) {
+    basePath = basePath.slice(0, -"/v1/audio/speech".length);
+  } else if (basePath.endsWith("/v1/audio/voices")) {
+    basePath = basePath.slice(0, -"/v1/audio/voices".length);
+  } else if (basePath.endsWith("/v1")) {
+    basePath = basePath.slice(0, -"/v1".length);
+  }
+
+  const baseUrl = `${parsed.origin}${basePath}`;
+  return {
+    origin: parsed.origin,
+    originPattern: `${parsed.protocol}//${parsed.hostname}/*`,
+    speechUrl: `${baseUrl}/v1/audio/speech`,
+    voicesUrl: `${baseUrl}/v1/audio/voices`
+  };
+}
+
+function detectTtsVoiceLangGroup(voiceId, langHint = "") {
+  const hint = String(langHint || "").trim().toLowerCase();
+  if (hint.startsWith("ja")) return "ja";
+  if (hint.startsWith("en")) return "en";
+
+  const lower = String(voiceId || "").trim().toLowerCase();
+  if (/^(?:jf|jm)_/.test(lower) || /^ja(?:[-_]|$)/.test(lower)) {
+    return "ja";
+  }
+  if (/^(?:af|am|bf|bm)_/.test(lower) || /^en(?:[-_]|$)/.test(lower)) {
+    return "en";
+  }
+  return "other";
+}
+
+/**
+ * Parse /v1/audio/voices responses from Kokoro-FastAPI or OpenAI-compatible servers.
+ */
+export function parseTtsVoicesResponse(payload) {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : (Array.isArray(payload?.voices)
+      ? payload.voices
+      : (Array.isArray(payload?.data) ? payload.data : []));
+
+  const seen = new Set();
+  const voices = [];
+
+  for (const item of rawList) {
+    if (typeof item === "string") {
+      const id = item.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      voices.push({
+        id,
+        name: id,
+        overall_grade: "",
+        langGroup: detectTtsVoiceLangGroup(id)
+      });
+      continue;
+    }
+
+    if (item && typeof item === "object") {
+      const rawId = item.id ?? item.voice_id ?? item.name;
+      const id = typeof rawId === "string" ? rawId.trim() : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
+      const overall_grade = item.overall_grade !== undefined && item.overall_grade !== null
+        ? String(item.overall_grade).trim()
+        : "";
+      const langHint = item.language || item.lang || item.locale || "";
+      voices.push({
+        id,
+        name,
+        overall_grade,
+        langGroup: detectTtsVoiceLangGroup(id, langHint)
+      });
+    }
+  }
+
+  return voices;
+}
+
+/**
+ * Fetch available voices from a local/self-hosted TTS server (8s timeout).
+ */
+export async function fetchTtsVoices(serverUrl) {
+  const endpoint = normalizeTtsEndpoint(serverUrl);
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+
+  try {
+    const res = await fetch(endpoint.voicesUrl, {
+      method: "GET",
+      signal: controller?.signal
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`TTS server error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+    const payload = await res.json();
+    const voices = parseTtsVoicesResponse(payload);
+    return {
+      origin: endpoint.origin,
+      voices
+    };
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("TTS voice list request timed out.");
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const CHUNK_SIZE = 0x8000;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK_SIZE)));
+  }
+  const binary = chunks.join("");
+  if (typeof btoa === "function") {
+    return btoa(binary);
+  }
+  return Buffer.from(bytes).toString("base64");
+}
+
+/**
+ * Synthesize speech via an OpenAI-compatible /v1/audio/speech endpoint (15s timeout).
+ */
+export async function synthesizeTtsAudio({
+  text,
+  lang = "en",
+  serverUrl,
+  voice,
+  model,
+  speed
+} = {}) {
+  const boundedText = typeof text === "string" ? text.trim().slice(0, 1500) : "";
+  if (!boundedText) {
+    throw new Error("Text is required for TTS synthesis.");
+  }
+
+  const needsSettings = !serverUrl || !voice || !model || speed === undefined;
+  const settings = needsSettings ? await getDictSettings() : null;
+
+  const resolvedUrl = (typeof serverUrl === "string" && serverUrl.trim())
+    ? serverUrl.trim()
+    : (settings?.ttsServerUrl || DEFAULT_DICT_SETTINGS.ttsServerUrl);
+  const resolvedLang = lang === "ja" ? "ja" : "en";
+  const resolvedVoice = (typeof voice === "string" && voice.trim())
+    ? voice.trim()
+    : (resolvedLang === "ja"
+      ? (settings?.ttsServerVoiceJa || DEFAULT_DICT_SETTINGS.ttsServerVoiceJa)
+      : (settings?.ttsServerVoiceEn || DEFAULT_DICT_SETTINGS.ttsServerVoiceEn));
+  const resolvedModel = (typeof model === "string" && model.trim())
+    ? model.trim()
+    : (settings?.ttsServerModel || DEFAULT_DICT_SETTINGS.ttsServerModel);
+  const rawSpeed = speed !== undefined ? Number(speed) : Number(settings?.ttsSpeed);
+  const resolvedSpeed = Number.isFinite(rawSpeed) ? Math.min(2.0, Math.max(0.5, rawSpeed)) : 1.0;
+
+  const endpoint = normalizeTtsEndpoint(resolvedUrl);
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+
+  try {
+    const res = await fetch(endpoint.speechUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: resolvedModel,
+        input: boundedText,
+        voice: resolvedVoice,
+        response_format: "mp3",
+        speed: resolvedSpeed
+      }),
+      signal: controller?.signal
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`TTS server error (${res.status}): ${errBody.slice(0, 150)}`);
+    }
+
+    const rawContentType = (res.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
+    const mimeType = rawContentType.startsWith("audio/") ? rawContentType : "audio/mpeg";
+    const buffer = await res.arrayBuffer();
+    if (!buffer || buffer.byteLength === 0) {
+      throw new Error("TTS server returned empty audio.");
+    }
+
+    return {
+      audioBase64: arrayBufferToBase64(buffer),
+      mimeType
+    };
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("TTS synthesis request timed out.");
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 export {

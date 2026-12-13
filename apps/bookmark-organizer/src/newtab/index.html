@@ -407,6 +407,76 @@
           </div>
         </div>
 
+        <!-- Pronunciation / Voice (TTS) Section -->
+        <div class="dict-section" id="dictTtsSection">
+          <h3 class="dict-section-title" id="dictTtsHeader">Pronunciation / Voice (TTS)</h3>
+          <div class="dict-form-row">
+            <label class="form-label" id="dictTtsEngineLabel" for="dictTtsEngineSelect">Pronunciation Engine</label>
+            <select id="dictTtsEngineSelect" class="form-input">
+              <option value="browser" id="dictTtsEngineBrowserOpt">Browser Offline Voices</option>
+              <option value="server" id="dictTtsEngineServerOpt">Local TTS Server (Kokoro / OpenAI)</option>
+            </select>
+          </div>
+
+          <div id="dictTtsBrowserFields" class="dict-tts-group">
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsBrowserVoiceEnLabel" for="dictTtsBrowserVoiceEnSelect">English Voice (Browser)</label>
+              <div class="dict-tts-row">
+                <select id="dictTtsBrowserVoiceEnSelect" class="form-input"></select>
+                <button type="button" id="dictTtsTestBrowserEnBtn" class="btn btn-secondary btn-sm">Test</button>
+              </div>
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsBrowserVoiceJaLabel" for="dictTtsBrowserVoiceJaSelect">Japanese Voice (Browser)</label>
+              <div class="dict-tts-row">
+                <select id="dictTtsBrowserVoiceJaSelect" class="form-input"></select>
+                <button type="button" id="dictTtsTestBrowserJaBtn" class="btn btn-secondary btn-sm">Test</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="dictTtsServerFields" class="dict-tts-group" style="display: none;">
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsServerUrlLabel" for="dictTtsServerUrlInput">TTS Server URL</label>
+              <div class="dict-tts-row">
+                <input type="url" id="dictTtsServerUrlInput" class="form-input" placeholder="http://192.168.0.200:8880" autocomplete="off">
+                <button type="button" id="dictTtsConnectBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Connect &amp; Load Voices</button>
+              </div>
+              <div id="dictTtsServerHint" class="dict-setting-desc">Supports OpenAI-compatible /v1/audio/speech endpoints (e.g., Kokoro-FastAPI). Automatically falls back to Browser TTS if unreachable.</div>
+              <div id="dictTtsServerStatus" class="dict-tts-status" style="display: none;"></div>
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsServerModelLabel" for="dictTtsServerModelInput">Server Model</label>
+              <input type="text" id="dictTtsServerModelInput" class="form-input" placeholder="kokoro">
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsServerVoiceEnLabel" for="dictTtsServerVoiceEnSelect">English Voice (Server)</label>
+              <div class="dict-tts-row">
+                <select id="dictTtsServerVoiceEnSelect" class="form-input"></select>
+                <button type="button" id="dictTtsTestServerEnBtn" class="btn btn-secondary btn-sm">Test</button>
+              </div>
+            </div>
+            <div class="dict-form-row">
+              <label class="form-label" id="dictTtsServerVoiceJaLabel" for="dictTtsServerVoiceJaSelect">Japanese Voice (Server)</label>
+              <div class="dict-tts-row">
+                <select id="dictTtsServerVoiceJaSelect" class="form-input"></select>
+                <button type="button" id="dictTtsTestServerJaBtn" class="btn btn-secondary btn-sm">Test</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dict-form-row">
+            <label class="form-label" id="dictTtsSpeedLabel" for="dictTtsSpeedSelect">Speech Speed</label>
+            <select id="dictTtsSpeedSelect" class="form-input">
+              <option value="0.8">0.8x</option>
+              <option value="0.9">0.9x</option>
+              <option value="1">1.0x</option>
+              <option value="1.1">1.1x</option>
+              <option value="1.25">1.25x</option>
+            </select>
+          </div>
+        </div>
+
         <!-- BYOK AI Section -->
         <div class="dict-section">
           <h3 class="dict-section-title" id="dictAiHeader">AI Context Explanation (BYOK - Bring Your Own Key)</h3>
@@ -490,7 +560,7 @@
             JMdict is property of the Electronic Dictionary Research and Development Group (EDRDG), licensed under CC BY-SA 4.0. Open English WordNet is distributed by the Global WordNet Association under CC BY 4.0.
           </p>
           <div style="font-size: 11px; opacity: 0.65; margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap;">
-            <span>Version 0.6.0</span>
+            <span>Version 0.7.0</span>
             <span>Dictionary DB v2</span>
             <span>Dictionary Manifest v2.0.0</span>
           </div>

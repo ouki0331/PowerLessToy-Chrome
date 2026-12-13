@@ -9,6 +9,8 @@
 
 export const TODO_ITEMS_KEY = "powerless_toy_todos_v1";
 export const TODO_SETTINGS_KEY = "powerless_toy_todo_settings_v1";
+export const TODO_TIMER_KEY = "powerless_toy_todo_timer_v1";
+export const TODO_FOCUS_LOG_KEY = "powerless_toy_todo_focus_log_v1";
 
 export const TODO_MESSAGE_TYPES = {
   LOAD: "TODO_LOAD",
@@ -21,7 +23,19 @@ export const TODO_MESSAGE_TYPES = {
   GET_SETTINGS: "TODO_GET_SETTINGS",
   SAVE_SETTINGS: "TODO_SAVE_SETTINGS",
   OPEN_DRAWER: "OPEN_TODO_DRAWER",
-  TOGGLE_DRAWER: "TOGGLE_TODO_DRAWER"
+  TOGGLE_DRAWER: "TOGGLE_TODO_DRAWER",
+  START_TIMER: "TODO_TIMER_START"
+};
+
+export const DEFAULT_TODO_TIMER = {
+  status: "idle",
+  durationMin: 25,
+  remainingMs: 25 * 60 * 1000,
+  endAt: null,
+  taskId: null,
+  taskText: "",
+  soundEnabled: true,
+  sessionId: null
 };
 
 export const VALID_DOCK_EDGES = ["top", "bottom", "left", "right"];
@@ -138,10 +152,11 @@ export function normalizeTodoSettings(raw) {
 }
 
 /**
- * Parse terminal-style quick-add commands:
+ * Parse terminal-style quick-add and focus timer commands:
  * - "todo" -> { isTodoCommand: true, action: "open", text: "", focus: false }
  * - "todo <task>" / "todo: <task>" -> { isTodoCommand: true, action: "add", text, focus }
  * - "t <task>" -> { isTodoCommand: true, action: "add", text, focus }
+ * - "focus" / "focus <minutes>" / "focus <minutes> <task>" -> { isTodoCommand: true, action: "focus", durationMin, text }
  * Prefixing task with "!" marks it as Focus (e.g. "t !fix build").
  */
 export function parseTodoCommand(rawInput) {
@@ -155,6 +170,46 @@ export function parseTodoCommand(rawInput) {
   if (typeof rawInput !== "string") return emptyResult;
   const trimmed = rawInput.trim();
   if (!trimmed) return emptyResult;
+
+  if (/^focus$/i.test(trimmed)) {
+    return {
+      isTodoCommand: true,
+      action: "focus",
+      durationMin: DEFAULT_TODO_TIMER.durationMin,
+      text: ""
+    };
+  }
+
+  const focusMatch = trimmed.match(/^focus(?::|\s+)(.*)$/i);
+  if (focusMatch) {
+    const rest = (focusMatch[1] || "").trim();
+    if (!rest) {
+      return {
+        isTodoCommand: true,
+        action: "focus",
+        durationMin: DEFAULT_TODO_TIMER.durationMin,
+        text: ""
+      };
+    }
+    const numPrefix = rest.match(/^(\d+)(?:\s+(.*))?$/);
+    if (numPrefix) {
+      const parsedMin = Number(numPrefix[1]);
+      const durationMin = parsedMin >= 1 ? Math.min(parsedMin, 180) : DEFAULT_TODO_TIMER.durationMin;
+      const text = (numPrefix[2] || "").trim();
+      return {
+        isTodoCommand: true,
+        action: "focus",
+        durationMin,
+        text
+      };
+    }
+    return {
+      isTodoCommand: true,
+      action: "focus",
+      durationMin: DEFAULT_TODO_TIMER.durationMin,
+      text: rest
+    };
+  }
 
   if (/^todo$/i.test(trimmed)) {
     return {
@@ -288,43 +343,196 @@ export function formatTodoLogTime(ts, lang = "en", nowMs = Date.now()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
 }
 
+function clampTimerDurationMin(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_TODO_TIMER.durationMin;
+  return Math.min(Math.max(Math.round(num), 1), 180);
+}
+
+function generateFocusSessionId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `focus_${crypto.randomUUID()}`;
+  }
+  return `focus_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function normalizeTodoTimer(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_TODO_TIMER };
+  }
+
+  const validStatuses = ["idle", "running", "paused", "completed"];
+  let status = validStatuses.includes(raw.status) ? raw.status : "idle";
+  const durationMin = clampTimerDurationMin(raw.durationMin);
+  const defaultMs = durationMin * 60 * 1000;
+
+  let endAt = null;
+  if (status === "running") {
+    if (typeof raw.endAt === "number" && Number.isFinite(raw.endAt) && raw.endAt > 0) {
+      endAt = raw.endAt;
+    } else {
+      status = "idle";
+    }
+  }
+
+  const rawRemaining = Number(raw.remainingMs);
+  let remainingMs;
+  if (status === "completed") {
+    remainingMs = 0;
+  } else if (Number.isFinite(rawRemaining) && rawRemaining >= 0) {
+    remainingMs = Math.round(rawRemaining);
+  } else {
+    remainingMs = defaultMs;
+  }
+
+  const taskId = typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : null;
+  const taskText = typeof raw.taskText === "string" ? raw.taskText.trim() : "";
+  const soundEnabled = raw.soundEnabled !== false;
+  const sessionId =
+    typeof raw.sessionId === "string" && raw.sessionId.trim() ? raw.sessionId.trim() : null;
+
+  return {
+    status,
+    durationMin,
+    remainingMs,
+    endAt,
+    taskId,
+    taskText,
+    soundEnabled,
+    sessionId
+  };
+}
+
+export function getTimerRemainingMs(timer, now = Date.now()) {
+  if (!timer || typeof timer !== "object") {
+    return DEFAULT_TODO_TIMER.remainingMs;
+  }
+  if (timer.status === "completed") {
+    return 0;
+  }
+  if (timer.status === "running") {
+    if (typeof timer.endAt === "number" && Number.isFinite(timer.endAt)) {
+      return Math.max(0, timer.endAt - now);
+    }
+    return Math.max(0, Number(timer.remainingMs) || 0);
+  }
+  const rawRemaining = Number(timer.remainingMs);
+  if (Number.isFinite(rawRemaining) && rawRemaining >= 0) {
+    return rawRemaining;
+  }
+  return clampTimerDurationMin(timer.durationMin) * 60 * 1000;
+}
+
+export function formatTimerBadge(remainingMs) {
+  const ms = Math.max(0, Number(remainingMs) || 0);
+  if (ms >= 60000) {
+    return `${Math.ceil(ms / 60000)}m`;
+  }
+  const secs = Math.ceil(ms / 1000);
+  if (secs >= 60) {
+    return `${Math.ceil(secs / 60)}m`;
+  }
+  return `00:${String(secs).padStart(2, "0")}`;
+}
+
+export function formatTimerClock(remainingMs) {
+  const ms = Math.max(0, Number(remainingMs) || 0);
+  const totalSec = Math.ceil(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function sanitizeFocusLogEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const sessionId =
+    typeof raw.sessionId === "string" && raw.sessionId.trim() ? raw.sessionId.trim() : "";
+  const id =
+    typeof raw.id === "string" && raw.id.trim()
+      ? raw.id.trim()
+      : sessionId
+        ? `focus_log_${sessionId}`
+        : generateFocusSessionId();
+  const durationMin = clampTimerDurationMin(raw.durationMin);
+  const text = typeof raw.text === "string" ? raw.text.trim() : "";
+  const ts =
+    typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) && raw.timestamp > 0
+      ? raw.timestamp
+      : typeof raw.ts === "number" && Number.isFinite(raw.ts) && raw.ts > 0
+        ? raw.ts
+        : Date.now();
+  return {
+    id,
+    sessionId: sessionId || id,
+    taskId: typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : null,
+    text,
+    durationMin,
+    timestamp: ts
+  };
+}
+
 /**
- * Build chronological activity log entries (newest first) from todo items.
+ * Build chronological activity log entries (newest first) from todo items and focus logs.
  */
-export function buildTodoActivityLog(items) {
-  if (!Array.isArray(items)) return [];
+export function buildTodoActivityLog(items, focusLogs = []) {
   const events = [];
 
-  for (const item of items) {
-    if (!item || typeof item !== "object") continue;
-    if (typeof item.createdAt === "number" && Number.isFinite(item.createdAt)) {
-      events.push({
-        id: `${item.id}:created`,
-        todoId: item.id,
-        type: "created",
-        text: item.text,
-        ts: item.createdAt,
-        done: Boolean(item.done),
-        focus: Boolean(item.focus)
-      });
+  if (Array.isArray(items)) {
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.createdAt === "number" && Number.isFinite(item.createdAt)) {
+        events.push({
+          id: `${item.id}:created`,
+          todoId: item.id,
+          type: "created",
+          text: item.text,
+          ts: item.createdAt,
+          done: Boolean(item.done),
+          focus: Boolean(item.focus)
+        });
+      }
+      if (item.done && typeof item.completedAt === "number" && Number.isFinite(item.completedAt)) {
+        events.push({
+          id: `${item.id}:completed`,
+          todoId: item.id,
+          type: "completed",
+          text: item.text,
+          ts: item.completedAt,
+          done: true,
+          focus: Boolean(item.focus)
+        });
+      }
     }
-    if (item.done && typeof item.completedAt === "number" && Number.isFinite(item.completedAt)) {
+  }
+
+  if (Array.isArray(focusLogs)) {
+    const seenSessions = new Set();
+    for (const entry of focusLogs) {
+      const sanitized = sanitizeFocusLogEntry(entry);
+      if (!sanitized || seenSessions.has(sanitized.sessionId)) continue;
+      seenSessions.add(sanitized.sessionId);
       events.push({
-        id: `${item.id}:completed`,
-        todoId: item.id,
-        type: "completed",
-        text: item.text,
-        ts: item.completedAt,
-        done: true,
-        focus: Boolean(item.focus)
+        id: sanitized.id,
+        sessionId: sanitized.sessionId,
+        todoId: sanitized.taskId,
+        type: "focused",
+        text: sanitized.text,
+        durationMin: sanitized.durationMin,
+        ts: sanitized.timestamp,
+        timestamp: sanitized.timestamp
       });
     }
   }
 
   events.sort((a, b) => {
-    if (b.ts !== a.ts) return b.ts - a.ts;
+    const aTs = a.ts ?? a.timestamp ?? 0;
+    const bTs = b.ts ?? b.timestamp ?? 0;
+    if (bTs !== aTs) return bTs - aTs;
     if (a.type === b.type) return 0;
-    return a.type === "completed" ? -1 : 1;
+    if (a.type === "completed") return -1;
+    if (b.type === "completed") return 1;
+    if (a.type === "focused") return -1;
+    return 1;
   });
 
   return events;
@@ -473,4 +681,138 @@ export async function saveTodoSettings(patch) {
   });
   await writeStorageKey(TODO_SETTINGS_KEY, merged);
   return merged;
+}
+
+export async function loadTodoTimer() {
+  const raw = await readStorageKey(TODO_TIMER_KEY);
+  return normalizeTodoTimer(raw);
+}
+
+export async function saveTodoTimer(nextOrPatch) {
+  const current = await loadTodoTimer();
+  const merged = normalizeTodoTimer({
+    ...current,
+    ...(nextOrPatch && typeof nextOrPatch === "object" ? nextOrPatch : {})
+  });
+  await writeStorageKey(TODO_TIMER_KEY, merged);
+  return merged;
+}
+
+export async function startTodoTimer(options = {}, now = Date.now()) {
+  const current = await loadTodoTimer();
+  const durationMin =
+    options && options.durationMin !== undefined
+      ? clampTimerDurationMin(options.durationMin)
+      : current.durationMin;
+  const remainingMs = durationMin * 60 * 1000;
+  const next = normalizeTodoTimer({
+    status: "running",
+    durationMin,
+    remainingMs,
+    endAt: now + remainingMs,
+    taskId: options && typeof options.taskId === "string" && options.taskId.trim() ? options.taskId.trim() : null,
+    taskText: options && typeof options.taskText === "string" ? options.taskText.trim() : "",
+    soundEnabled:
+      options && options.soundEnabled !== undefined ? Boolean(options.soundEnabled) : current.soundEnabled,
+    sessionId: generateFocusSessionId()
+  });
+  await writeStorageKey(TODO_TIMER_KEY, next);
+  return next;
+}
+
+export async function pauseTodoTimer(now = Date.now()) {
+  const current = await loadTodoTimer();
+  if (current.status !== "running") return current;
+  const remainingMs = getTimerRemainingMs(current, now);
+  if (remainingMs <= 0) {
+    return await completeTodoTimer(now);
+  }
+  return await saveTodoTimer({
+    status: "paused",
+    remainingMs,
+    endAt: null
+  });
+}
+
+export async function resumeTodoTimer(now = Date.now()) {
+  const current = await loadTodoTimer();
+  if (current.status !== "paused") return current;
+  const remainingMs = getTimerRemainingMs(current, now);
+  if (remainingMs <= 0) {
+    return await completeTodoTimer(now);
+  }
+  return await saveTodoTimer({
+    status: "running",
+    remainingMs,
+    endAt: now + remainingMs
+  });
+}
+
+export async function resetTodoTimer(durationMin) {
+  const current = await loadTodoTimer();
+  const nextDuration =
+    durationMin !== undefined ? clampTimerDurationMin(durationMin) : current.durationMin;
+  return await saveTodoTimer({
+    status: "idle",
+    durationMin: nextDuration,
+    remainingMs: nextDuration * 60 * 1000,
+    endAt: null,
+    sessionId: null
+  });
+}
+
+export async function loadFocusLogs() {
+  const raw = await readStorageKey(TODO_FOCUS_LOG_KEY);
+  if (!Array.isArray(raw)) return [];
+  const clean = [];
+  const seenSessions = new Set();
+  for (const entry of raw) {
+    const sanitized = sanitizeFocusLogEntry(entry);
+    if (!sanitized || seenSessions.has(sanitized.sessionId)) continue;
+    seenSessions.add(sanitized.sessionId);
+    clean.push(sanitized);
+  }
+  return clean;
+}
+
+export async function appendFocusLog(entry) {
+  const sanitized = sanitizeFocusLogEntry(entry);
+  if (!sanitized) return null;
+  const existing = await loadFocusLogs();
+  const duplicate = existing.find((item) => item.sessionId === sanitized.sessionId);
+  if (duplicate) {
+    return duplicate;
+  }
+  const next = [sanitized, ...existing].slice(0, 200);
+  await writeStorageKey(TODO_FOCUS_LOG_KEY, next);
+  return sanitized;
+}
+
+export async function clearFocusLogs() {
+  await writeStorageKey(TODO_FOCUS_LOG_KEY, []);
+  return [];
+}
+
+export async function completeTodoTimer(now = Date.now()) {
+  const current = await loadTodoTimer();
+  if (current.status === "completed") {
+    return current;
+  }
+  const completedTimer = normalizeTodoTimer({
+    ...current,
+    status: "completed",
+    remainingMs: 0,
+    endAt: null
+  });
+  await writeStorageKey(TODO_TIMER_KEY, completedTimer);
+  if (current.sessionId) {
+    await appendFocusLog({
+      sessionId: current.sessionId,
+      taskId: current.taskId,
+      text: current.taskText || "",
+      durationMin: current.durationMin,
+      timestamp: now
+    });
+  }
+  return completedTimer;
 }

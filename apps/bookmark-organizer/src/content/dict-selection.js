@@ -37,7 +37,15 @@
     translateModel: "gemini-2.5-flash-lite",
     modelTierFilter: "all",
     translateEnabled: true,
-    translateTargetLang: "ja"
+    translateTargetLang: "ja",
+    ttsEngine: "browser",
+    ttsBrowserVoiceEn: "",
+    ttsBrowserVoiceJa: "",
+    ttsServerUrl: "http://192.168.0.200:8880",
+    ttsServerVoiceEn: "af_heart",
+    ttsServerVoiceJa: "jf_alpha",
+    ttsServerModel: "kokoro",
+    ttsSpeed: 1.0
   };
 
   let currentSettings = { ...DEFAULT_SETTINGS };
@@ -51,6 +59,8 @@
 
   let pendingSelection = null; // { text, contextSentence, htmlLang, rect }
   let activeLookupSeq = 0;
+  let activeAudio = null;
+  let speakSeq = 0;
   let lastTriggerAt = 0;
   let lastPopoverAnchorRect = null;
 
@@ -160,6 +170,10 @@
     const modelTierFilter = (raw.modelTierFilter === "free" || raw.modelTierFilter === "paid" || raw.modelTierFilter === "all")
       ? raw.modelTierFilter
       : "all";
+    const parsedSpeed = Number(raw.ttsSpeed);
+    const ttsSpeed = Number.isFinite(parsedSpeed)
+      ? Math.min(2.0, Math.max(0.5, parsedSpeed))
+      : DEFAULT_SETTINGS.ttsSpeed;
     return {
       enabled: Boolean(raw.enabled),
       tooltipEnabled: raw.tooltipEnabled !== false,
@@ -172,7 +186,23 @@
       translateEnabled: raw.translateEnabled !== false,
       translateTargetLang: (targetLang === "ja" || targetLang === "en" || targetLang === "zh")
         ? targetLang
-        : "ja"
+        : "ja",
+      ttsEngine: raw.ttsEngine === "server" ? "server" : "browser",
+      ttsBrowserVoiceEn: typeof raw.ttsBrowserVoiceEn === "string" ? raw.ttsBrowserVoiceEn : "",
+      ttsBrowserVoiceJa: typeof raw.ttsBrowserVoiceJa === "string" ? raw.ttsBrowserVoiceJa : "",
+      ttsServerUrl: (typeof raw.ttsServerUrl === "string" && raw.ttsServerUrl.trim())
+        ? raw.ttsServerUrl.trim()
+        : DEFAULT_SETTINGS.ttsServerUrl,
+      ttsServerVoiceEn: (typeof raw.ttsServerVoiceEn === "string" && raw.ttsServerVoiceEn.trim())
+        ? raw.ttsServerVoiceEn.trim()
+        : DEFAULT_SETTINGS.ttsServerVoiceEn,
+      ttsServerVoiceJa: (typeof raw.ttsServerVoiceJa === "string" && raw.ttsServerVoiceJa.trim())
+        ? raw.ttsServerVoiceJa.trim()
+        : DEFAULT_SETTINGS.ttsServerVoiceJa,
+      ttsServerModel: (typeof raw.ttsServerModel === "string" && raw.ttsServerModel.trim())
+        ? raw.ttsServerModel.trim()
+        : DEFAULT_SETTINGS.ttsServerModel,
+      ttsSpeed
     };
   }
 
@@ -937,14 +967,143 @@
     card.style.top = `${Math.round(top)}px`;
   }
 
-  function speakWord(text, langCode) {
+  function stopActiveSpeech() {
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+      } catch {}
+      activeAudio = null;
+    }
+    try {
+      if (window.speechSynthesis?.cancel) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
+  }
+
+  function speakWithBrowserTts(text, langCode) {
     try {
       if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") return;
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = langCode === "ja" ? "ja-JP" : (langCode === "zh" ? "zh-CN" : "en-US");
+      const speed = Number(currentSettings.ttsSpeed);
+      if (Number.isFinite(speed) && speed >= 0.5 && speed <= 2.0) {
+        utterance.rate = speed;
+      }
+      const preferredVoice = langCode === "ja"
+        ? currentSettings.ttsBrowserVoiceJa
+        : (langCode === "en" ? currentSettings.ttsBrowserVoiceEn : "");
+      if (preferredVoice && typeof window.speechSynthesis.getVoices === "function") {
+        const voices = window.speechSynthesis.getVoices() || [];
+        const matched = voices.find((v) => v && (v.voiceURI === preferredVoice || v.name === preferredVoice));
+        if (matched) {
+          utterance.voice = matched;
+        }
+      }
       window.speechSynthesis.speak(utterance);
     } catch {}
+  }
+
+  function requestServerTtsAudio(text, langCode) {
+    return new Promise((resolve, reject) => {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        reject(new Error("Runtime messaging unavailable"));
+        return;
+      }
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error("TTS request timed out"));
+      }, 16000);
+
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "DICT_TTS_SPEAK",
+            params: {
+              text,
+              lang: langCode,
+              serverUrl: currentSettings.ttsServerUrl,
+              voice: langCode === "ja" ? currentSettings.ttsServerVoiceJa : currentSettings.ttsServerVoiceEn,
+              model: currentSettings.ttsServerModel,
+              speed: currentSettings.ttsSpeed
+            }
+          },
+          (response) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (chrome.runtime?.lastError) {
+              reject(new Error(chrome.runtime.lastError.message));
+              return;
+            }
+            if (!response?.success || !response?.result?.audioBase64) {
+              reject(new Error(response?.error || "TTS synthesis failed"));
+              return;
+            }
+            resolve(response.result);
+          }
+        );
+      } catch (err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  }
+
+  async function speakWord(text, langCode) {
+    const cleanText = String(text || "").trim();
+    if (!cleanText) return;
+
+    const seq = ++speakSeq;
+    stopActiveSpeech();
+
+    const canUseServer = (
+      currentSettings.ttsEngine === "server" &&
+      (langCode === "en" || langCode === "ja") &&
+      typeof chrome !== "undefined" &&
+      typeof chrome.runtime?.sendMessage === "function"
+    );
+
+    if (!canUseServer) {
+      speakWithBrowserTts(cleanText, langCode);
+      return;
+    }
+
+    try {
+      const result = await requestServerTtsAudio(cleanText, langCode);
+      if (seq !== speakSeq) return;
+
+      const mimeType = result.mimeType || "audio/mpeg";
+      const audio = new Audio(`data:${mimeType};base64,${result.audioBase64}`);
+      activeAudio = audio;
+
+      let fellBack = false;
+      const fallbackOnce = () => {
+        if (fellBack || seq !== speakSeq) return;
+        fellBack = true;
+        if (activeAudio === audio) activeAudio = null;
+        speakWithBrowserTts(cleanText, langCode);
+      };
+
+      audio.addEventListener("ended", () => {
+        if (activeAudio === audio) activeAudio = null;
+      });
+      audio.addEventListener("error", fallbackOnce);
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(fallbackOnce);
+      }
+    } catch {
+      if (seq === speakSeq) {
+        speakWithBrowserTts(cleanText, langCode);
+      }
+    }
   }
 
   function copyWordSummary(text, buttonEl) {
