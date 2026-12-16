@@ -30,6 +30,7 @@ import {
   explainWithAi,
   listAiModels,
   getCachedAiModels,
+  verifyAiModels,
   translateWithAi,
   fetchTtsVoices,
   synthesizeTtsAudio,
@@ -1032,6 +1033,22 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         try {
           const models = await getCachedAiModels(message.provider || null);
           sendResponse({ success: true, models });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === DICT_MESSAGE_TYPES.VERIFY_AI_MODELS) {
+      (async () => {
+        try {
+          const result = await verifyAiModels({
+            provider: message.provider,
+            apiKey: message.apiKey,
+            maxCandidates: message.maxCandidates
+          });
+          sendResponse({ success: true, result });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
         }

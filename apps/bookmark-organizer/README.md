@@ -4,7 +4,7 @@ Originally built as a focused New Tab bookmark organizer, **PowerLessToy Bookmar
 
 ## Status
 
-- **Current Version**: `0.7.0` (Chrome & Firefox Manifest V3)
+- **Current Version**: `0.8.0` (Chrome & Firefox Manifest V3)
 - **Release History**: See [`CHANGELOG.md`](../../CHANGELOG.md) for detailed per-version changes.
 
 Product Specification: [`docs/product/bookmark-organizer.md`](../../docs/product/bookmark-organizer.md)

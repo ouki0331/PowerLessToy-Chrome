@@ -312,7 +312,8 @@ export async function explainWithAi({
   language,
   contextSentence = "",
   definitions = [],
-  modelOverride = ""
+  modelOverride = "",
+  allowFallback = true
 }) {
   const settings = await getDictSettings();
   if (!settings.enabled || !settings.aiEnabled) {
@@ -348,27 +349,24 @@ export async function explainWithAi({
   ].filter(Boolean).join("\n");
 
   let explanationText = "";
+  let usedModel = model;
+  let autoSwitchedFrom = "";
 
   if (provider === "gemini") {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 250, temperature: 0.2 }
-      })
+    const geminiResult = await executeGeminiWithFallback({
+      primaryModel: model,
+      apiKey,
+      prompt,
+      maxOutputTokens: 250,
+      temperature: 0.2,
+      allowFallback,
+      isExplicitOverride: Boolean(override),
+      settingsField: "aiModel",
+      defaultFallbackText: "No explanation returned."
     });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      const baseMsg = `Gemini API error (${res.status}): ${errBody.slice(0, 150)}`;
-      if (res.status === 429) {
-        throw new Error(`${baseMsg} — Rate limit or zero free-tier quota for this model. Try switching to a Free Tier model (e.g., Flash Lite).`);
-      }
-      throw new Error(baseMsg);
-    }
-    const data = await res.json();
-    explanationText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No explanation returned.";
+    explanationText = geminiResult.text;
+    usedModel = geminiResult.model;
+    autoSwitchedFrom = geminiResult.autoSwitchedFrom || "";
   } else {
     // OpenAI fallback
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -395,9 +393,17 @@ export async function explainWithAi({
     explanationText = data.choices?.[0]?.message?.content?.trim() || "No explanation returned.";
   }
 
-  // Save to local cache
-  await setAiCache(cacheKey, explanationText);
-  return { text: explanationText, cached: false, provider, model };
+  // Save to local cache under the model that actually produced the response
+  const finalCacheKey = usedModel === model
+    ? cacheKey
+    : await computeStringSha256(`${provider}_${usedModel}_${word}_${boundedSentence}`);
+  await setAiCache(finalCacheKey, explanationText);
+
+  const response = { text: explanationText, cached: false, provider, model: usedModel };
+  if (autoSwitchedFrom) {
+    response.autoSwitchedFrom = autoSwitchedFrom;
+  }
+  return response;
 }
 
 const RECOMMENDED_GEMINI_MODELS = [
@@ -418,6 +424,44 @@ const RECOMMENDED_OPENAI_MODELS = [
 ];
 
 const GEMINI_NON_TEXT_SPECIALIZED_RE = /(?:tts|image|omni|robotics|transcribe|vision|embedding|aqa|veo|lyria|banana)/i;
+const GEMINI_BUILTIN_FALLBACKS = [
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash"
+];
+const MAX_FALLBACK_CANDIDATES = 5;
+const MAX_RUNTIME_ATTEMPTS = 4;
+
+function getQuotaStatusRank(model) {
+  if (model?.quotaStatus === "verified") return 0;
+  if (model?.quotaStatus === "unavailable") return 2;
+  return 1;
+}
+
+function compareModelsByQuotaAndTier(a, b, provider = "gemini") {
+  const rankDiff = getQuotaStatusRank(a) - getQuotaStatusRank(b);
+  if (rankDiff !== 0) return rankDiff;
+
+  if (provider === "gemini") {
+    if (Boolean(a.highQuota) !== Boolean(b.highQuota)) {
+      return a.highQuota ? -1 : 1;
+    }
+    const idxA = RECOMMENDED_GEMINI_MODELS.indexOf(a.id);
+    const idxB = RECOMMENDED_GEMINI_MODELS.indexOf(b.id);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    if (a.tier !== b.tier) return a.tier === "free" ? -1 : 1;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  }
+
+  const idxA = RECOMMENDED_OPENAI_MODELS.indexOf(a.id);
+  const idxB = RECOMMENDED_OPENAI_MODELS.indexOf(b.id);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+  return String(a.id || "").localeCompare(String(b.id || ""));
+}
 
 /**
  * Classify an AI model ID into pricing/quota tiers.
@@ -443,17 +487,192 @@ export function classifyModelTier(modelId, provider = "gemini") {
 }
 
 /**
- * Filter a list of enriched models by tier ("all" | "free" | "paid").
+ * Filter a list of enriched models by tier ("all" | "free" | "paid"),
+ * excluding unavailable models in "free" mode (unless all are unavailable)
+ * and sorting verified models to the top.
  */
 export function filterModelsByTier(models, tierFilter = "all") {
   if (!Array.isArray(models)) return [];
+  let filtered;
   if (tierFilter === "free") {
-    return models.filter((m) => m && m.tier === "free");
+    const freeModels = models.filter((m) => m && m.tier === "free");
+    const availableFree = freeModels.filter((m) => m.quotaStatus !== "unavailable");
+    filtered = availableFree.length > 0 ? availableFree : freeModels;
+  } else if (tierFilter === "paid") {
+    filtered = models.filter((m) => m && m.tier === "paid");
+  } else {
+    filtered = models.filter(Boolean);
   }
-  if (tierFilter === "paid") {
-    return models.filter((m) => m && m.tier === "paid");
+  return [...filtered].sort((a, b) => getQuotaStatusRank(a) - getQuotaStatusRank(b));
+}
+
+/**
+ * Build up to 5 ordered candidate models for runtime fallback:
+ * primaryModel -> verified working models -> free highQuota -> free standard -> built-in fallbacks.
+ * Skips fallback candidates already marked quotaStatus === "unavailable".
+ */
+export function buildFallbackCandidates(primaryModel, cachedModels = [], provider = "gemini") {
+  const candidates = [];
+  const seen = new Set();
+  const list = Array.isArray(cachedModels)
+    ? cachedModels.filter((m) => m && typeof m.id === "string" && m.id.trim())
+    : [];
+  const unavailableIds = new Set(
+    list.filter((m) => m.quotaStatus === "unavailable").map((m) => m.id)
+  );
+
+  const primary = typeof primaryModel === "string" ? primaryModel.trim() : "";
+  if (primary) {
+    candidates.push(primary);
+    seen.add(primary);
   }
-  return models;
+
+  const pushIfEligible = (modelId) => {
+    if (candidates.length >= MAX_FALLBACK_CANDIDATES) return;
+    if (!modelId || seen.has(modelId) || unavailableIds.has(modelId)) return;
+    seen.add(modelId);
+    candidates.push(modelId);
+  };
+
+  const verified = list.filter((m) => m.quotaStatus === "verified");
+  verified.sort((a, b) => compareModelsByQuotaAndTier(a, b, provider));
+  for (const m of verified) {
+    pushIfEligible(m.id);
+  }
+
+  if (provider === "gemini") {
+    for (const m of list) {
+      if (m.tier === "free" && m.highQuota && m.quotaStatus !== "unavailable") {
+        pushIfEligible(m.id);
+      }
+    }
+    for (const m of list) {
+      if (m.tier === "free" && !m.highQuota && m.quotaStatus !== "unavailable") {
+        pushIfEligible(m.id);
+      }
+    }
+    for (const id of GEMINI_BUILTIN_FALLBACKS) {
+      pushIfEligible(id);
+    }
+  }
+
+  return candidates.slice(0, MAX_FALLBACK_CANDIDATES);
+}
+
+/**
+ * Update a model's live quota status ("verified" | "unavailable") in storage cache,
+ * floating verified models to the top and dropping unavailable models to the bottom.
+ */
+export async function markModelQuotaStatus(provider, modelId, status) {
+  const resolvedProvider = String(provider || "").trim();
+  const resolvedId = typeof modelId === "string" ? modelId.trim() : "";
+  if (!resolvedProvider || !resolvedId || (status !== "verified" && status !== "unavailable")) {
+    return null;
+  }
+
+  const cached = await getStorageItem(DICT_AI_MODELS_CACHE_KEY);
+  const sameProvider = cached && typeof cached === "object" && cached.provider === resolvedProvider;
+  const existingModels = sameProvider && Array.isArray(cached.models)
+    ? cached.models.map((m) => ({ ...m }))
+    : [];
+
+  const checkedAt = Date.now();
+  const idx = existingModels.findIndex((m) => m && m.id === resolvedId);
+  if (idx !== -1) {
+    existingModels[idx] = {
+      ...existingModels[idx],
+      quotaStatus: status,
+      quotaCheckedAt: checkedAt
+    };
+  } else {
+    const { tier, highQuota } = classifyModelTier(resolvedId, resolvedProvider);
+    existingModels.push({
+      id: resolvedId,
+      displayName: resolvedId,
+      tier,
+      highQuota,
+      quotaStatus: status,
+      quotaCheckedAt: checkedAt
+    });
+  }
+
+  existingModels.sort((a, b) => compareModelsByQuotaAndTier(a, b, resolvedProvider));
+
+  const nextCache = {
+    ...(sameProvider ? cached : {}),
+    provider: resolvedProvider,
+    models: existingModels,
+    fetchedAt: (sameProvider && cached.fetchedAt) ? cached.fetchedAt : checkedAt
+  };
+  await setStorageItem(DICT_AI_MODELS_CACHE_KEY, nextCache);
+  return existingModels;
+}
+
+async function executeGeminiWithFallback({
+  primaryModel,
+  apiKey,
+  prompt,
+  maxOutputTokens,
+  temperature,
+  allowFallback = true,
+  isExplicitOverride = false,
+  settingsField = "aiModel",
+  defaultFallbackText = ""
+}) {
+  const cachedModels = await getCachedAiModels("gemini");
+  const candidates = allowFallback !== false
+    ? buildFallbackCandidates(primaryModel, cachedModels, "gemini").slice(0, MAX_RUNTIME_ATTEMPTS)
+    : [primaryModel];
+
+  let first429Error = null;
+  let lastRetryableError = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens, temperature }
+      })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      const baseMsg = `Gemini API error (${res.status}): ${errBody.slice(0, 150)}`;
+      if (res.status === 429 || res.status === 404) {
+        const errObj = res.status === 429
+          ? new Error(`${baseMsg} — Rate limit or zero free-tier quota for this model. Try switching to a Free Tier model (e.g., Flash Lite).`)
+          : new Error(baseMsg);
+        if (res.status === 429 && !first429Error) {
+          first429Error = errObj;
+        }
+        lastRetryableError = errObj;
+        await markModelQuotaStatus("gemini", candidateModel, "unavailable");
+        continue;
+      }
+      throw new Error(baseMsg);
+    }
+
+    const data = await res.json();
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || defaultFallbackText;
+    await markModelQuotaStatus("gemini", candidateModel, "verified");
+
+    const switched = i > 0 && candidateModel !== primaryModel;
+    if (switched && !isExplicitOverride) {
+      await saveDictSettings({ [settingsField]: candidateModel });
+    }
+
+    return {
+      text,
+      model: candidateModel,
+      ...(switched ? { autoSwitchedFrom: primaryModel } : {})
+    };
+  }
+
+  throw first429Error || lastRetryableError || new Error("Gemini API error: all candidate models failed.");
 }
 
 /**
@@ -578,10 +797,160 @@ export async function listAiModels({ provider, apiKey } = {}) {
   throw new Error(`Unsupported AI provider: ${resolvedProvider}`);
 }
 
+async function probeSingleModelQuota(modelId, provider, apiKey, timeoutMs = 8000) {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    let res;
+    if (provider === "gemini") {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "ok" }] }],
+          generationConfig: { maxOutputTokens: 1, temperature: 0 }
+        }),
+        signal: controller?.signal
+      });
+    } else if (provider === "openai") {
+      res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: "user", content: "ok" }],
+          max_tokens: 1,
+          temperature: 0
+        }),
+        signal: controller?.signal
+      });
+    } else {
+      return null;
+    }
+
+    if (res.ok) {
+      return "verified";
+    }
+    if (res.status === 429 || res.status === 404 || res.status === 403 || res.status === 400) {
+      return "unavailable";
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+/**
+ * Probe top candidate models with minimal 1-token requests to verify live API-key quota.
+ */
+export async function verifyAiModels({ provider, apiKey, maxCandidates = 8 } = {}) {
+  const settings = await getDictSettings();
+  const resolvedProvider = provider || settings.aiProvider || "gemini";
+  const resolvedKey = (typeof apiKey === "string" && apiKey.trim()) ? apiKey.trim() : await getAiApiKey();
+
+  if (!resolvedKey) {
+    throw new Error("No API key configured. Please enter your API key in Settings → Dictionary.");
+  }
+
+  const listRes = await listAiModels({ provider: resolvedProvider, apiKey: resolvedKey });
+  const baseModels = Array.isArray(listRes?.models) ? listRes.models.map((m) => ({ ...m })) : [];
+
+  if (baseModels.length === 0) {
+    return {
+      provider: resolvedProvider,
+      models: [],
+      verifiedCount: 0,
+      unavailableCount: 0,
+      recommendedExplainModel: "",
+      recommendedTranslateModel: ""
+    };
+  }
+
+  const cap = Math.max(1, Number(maxCandidates) || 8);
+  const probeTargets = [];
+  const seen = new Set();
+
+  const addTarget = (m) => {
+    if (!m || !m.id || seen.has(m.id) || probeTargets.length >= cap) return;
+    seen.add(m.id);
+    probeTargets.push(m);
+  };
+
+  for (const m of baseModels) {
+    if (m.tier === "free") addTarget(m);
+  }
+  for (const m of baseModels) {
+    if (resolvedProvider !== "gemini" || !GEMINI_NON_TEXT_SPECIALIZED_RE.test(m.id)) {
+      addTarget(m);
+    }
+  }
+
+  const probeStatusMap = new Map();
+  const CONCURRENCY = 4;
+  for (let i = 0; i < probeTargets.length; i += CONCURRENCY) {
+    const batch = probeTargets.slice(i, i + CONCURRENCY);
+    const statuses = await Promise.all(
+      batch.map((m) => probeSingleModelQuota(m.id, resolvedProvider, resolvedKey, 8000))
+    );
+    batch.forEach((m, idx) => {
+      if (statuses[idx]) {
+        probeStatusMap.set(m.id, statuses[idx]);
+      }
+    });
+  }
+
+  const checkedAt = Date.now();
+  const enrichedModels = baseModels.map((m) => {
+    const status = probeStatusMap.get(m.id);
+    if (!status) return m;
+    return {
+      ...m,
+      quotaStatus: status,
+      quotaCheckedAt: checkedAt
+    };
+  });
+
+  enrichedModels.sort((a, b) => compareModelsByQuotaAndTier(a, b, resolvedProvider));
+
+  await setStorageItem(DICT_AI_MODELS_CACHE_KEY, {
+    provider: resolvedProvider,
+    models: enrichedModels,
+    fetchedAt: checkedAt,
+    verifiedAt: checkedAt
+  });
+
+  const verifiedModels = enrichedModels.filter((m) => m.quotaStatus === "verified");
+  const unavailableCount = enrichedModels.filter((m) => m.quotaStatus === "unavailable").length;
+  const recommendedTranslateModel = verifiedModels.find((m) => m.highQuota)?.id || verifiedModels[0]?.id || "";
+  const recommendedExplainModel = verifiedModels.find((m) => m.tier === "free" && !m.highQuota)?.id || verifiedModels[0]?.id || "";
+
+  return {
+    provider: resolvedProvider,
+    models: enrichedModels,
+    verifiedCount: verifiedModels.length,
+    unavailableCount,
+    recommendedExplainModel,
+    recommendedTranslateModel
+  };
+}
+
 /**
  * Quick BYOK AI Translation with IndexedDB AI_CACHE caching.
  */
-export async function translateWithAi({ text, targetLang, contextSentence = "", modelOverride = "" } = {}) {
+export async function translateWithAi({
+  text,
+  targetLang,
+  contextSentence = "",
+  modelOverride = "",
+  allowFallback = true
+} = {}) {
   const settings = await getDictSettings();
   if (!settings.enabled || !settings.aiEnabled || !settings.translateEnabled) {
     throw new Error("Quick AI translation is disabled in Dictionary Settings.");
@@ -628,27 +997,24 @@ export async function translateWithAi({ text, targetLang, contextSentence = "", 
   ].filter(Boolean).join("\n\n");
 
   let translatedText = "";
+  let usedModel = model;
+  let autoSwitchedFrom = "";
 
   if (provider === "gemini") {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 1024, temperature: 0.2 }
-      })
+    const geminiResult = await executeGeminiWithFallback({
+      primaryModel: model,
+      apiKey,
+      prompt,
+      maxOutputTokens: 1024,
+      temperature: 0.2,
+      allowFallback,
+      isExplicitOverride: Boolean(override),
+      settingsField: "translateModel",
+      defaultFallbackText: "No translation returned."
     });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      const baseMsg = `Gemini API error (${res.status}): ${errBody.slice(0, 150)}`;
-      if (res.status === 429) {
-        throw new Error(`${baseMsg} — Rate limit or zero free-tier quota for this model. Try switching to a Free Tier model (e.g., Flash Lite).`);
-      }
-      throw new Error(baseMsg);
-    }
-    const data = await res.json();
-    translatedText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No translation returned.";
+    translatedText = geminiResult.text;
+    usedModel = geminiResult.model;
+    autoSwitchedFrom = geminiResult.autoSwitchedFrom || "";
   } else {
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -674,14 +1040,22 @@ export async function translateWithAi({ text, targetLang, contextSentence = "", 
     translatedText = data.choices?.[0]?.message?.content?.trim() || "No translation returned.";
   }
 
-  await setAiCache(cacheKey, translatedText);
-  return {
+  const finalCacheKey = usedModel === model
+    ? cacheKey
+    : await computeStringSha256(`translate_${provider}_${usedModel}_${resolvedTarget}_${boundedText}`);
+  await setAiCache(finalCacheKey, translatedText);
+
+  const response = {
     text: translatedText,
     targetLang: resolvedTarget,
     cached: false,
     provider,
-    model
+    model: usedModel
   };
+  if (autoSwitchedFrom) {
+    response.autoSwitchedFrom = autoSwitchedFrom;
+  }
+  return response;
 }
 
 /**

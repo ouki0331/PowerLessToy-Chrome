@@ -13,7 +13,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
 
 | Extension | Directory | Purpose | Status |
 | --- | --- | --- | --- |
-| Bookmark Organizer (Productivity Hub) | `apps/bookmark-organizer` | All-in-one New Tab bookmark workbench, offline dictionary & TTS, BYOK AI translation, and floating To-Do & Focus Timer (`v0.7.0`) | Active (`v0.7.0`) |
+| Bookmark Organizer (Productivity Hub) | `apps/bookmark-organizer` | All-in-one New Tab bookmark workbench, offline dictionary & TTS, BYOK AI translation, and floating To-Do & Focus Timer (`v0.8.0`) | Active (`v0.8.0`) |
 | Element Remover | `apps/element-remover` | Select and remove designated elements from any web page | Skeleton |
 | Message Center | `apps/message-center` | Receive, store, and display notifications | Skeleton |
 

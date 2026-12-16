@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.0] - 2026-12-16
+
+### Added
+- **Unified Settings Center**:
+  - Consolidated all scattered preferences into a single macOS-style two-column Settings overlay opened from a dedicated header gear button (`#openSettingsBtn`), while slimming the More Actions (`...`) menu down to operational actions only.
+  - Organized into 5 clear tabs (`General`, `Dictionary & AI`, `Voice & TTS`, `To-Do & Focus`, and `Data & Shortcuts`) supporting keyboard navigation and full adaptation to light, dark, and all 7 pastel/botanical light themes.
+- **AI Model Live Quota Verification & Automatic 429/404 Fallback**:
+  - Added a one-click **Verify Working** probe in Dictionary & AI Settings to test candidate Gemini free-tier models with minimal 1-token pings, marking verified working models (`✓`) at the top and hiding zero-quota models in Free Tier mode.
+  - Added automatic runtime fallback on HTTP `429`/`404` across up to 4 candidate models for both AI Translation and AI Context Explanation, remembering working models and displaying a subtle `Auto: <model>` badge in the popover.
+
+---
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

@@ -85,6 +85,7 @@ import {
   searchDictionary,
   explainWithAi,
   listAiModels,
+  verifyAiModels,
   getCachedAiModels,
   filterModelsByTier,
   normalizeTtsEndpoint,
@@ -97,7 +98,15 @@ import {
   clearAiCache,
   clearHistory
 } from "../dict/dict-service.js";
-import { initBackgroundUI, updateBackgroundUI } from "./background-ui.js";
+import { initBackgroundUI, updateBackgroundUI, openBgSettingsModal } from "./background-ui.js";
+import { getBgConfig, saveBgConfig } from "./background-service.js";
+import {
+  loadTodoSettings,
+  saveTodoSettings,
+  loadTodoTimer,
+  saveTodoTimer,
+  resetTodoTimer
+} from "../todo/todo-store.js";
 import {
   searchBookmarks,
   appendHighlightedText,
@@ -133,6 +142,9 @@ let state = {
   expandedLinks: new Map(), // groupId -> linkId (VIEW-LINK-001)
   isPinnedExpanded: false,
   isSearchOpen: false,
+  isUnifiedSettingsOpen: false,
+  activeSettingsTab: "general",
+  settingsTriggerElement: null,
   searchQuery: "",
   searchSelectedIndex: 0,
   searchResults: [],
@@ -186,10 +198,14 @@ const elements = {
   get modalContainer() { return el("modalContainer"); },
 
   // Consolidated Actions & More Menu (UI-ACTION-001)
+  get openSettingsBtn() { return el("openSettingsBtn"); },
+  get openSettingsBtnIcon() { return el("openSettingsBtnIcon"); },
   get moreMenuWrapper() { return el("moreMenuWrapper"); },
   get moreMenuBtn() { return el("moreMenuBtn"); },
   get moreMenuIcon() { return el("moreMenuIcon"); },
   get moreMenuDropdown() { return el("moreMenuDropdown"); },
+  get menuSectionContent() { return el("menuSectionContent"); },
+  get menuSectionData() { return el("menuSectionData"); },
   get shortcutsBtn() { return el("shortcutsBtn"); },
   get shortcutsBtnIcon() { return el("shortcutsBtnIcon"); },
   get shortcutsBtnText() { return el("shortcutsBtnText"); },
@@ -199,10 +215,106 @@ const elements = {
   get dictSettingsBtn() { return el("dictSettingsBtn"); },
   get dictSettingsBtnIcon() { return el("dictSettingsBtnIcon"); },
   get dictSettingsBtnText() { return el("dictSettingsBtnText"); },
-  get dictModalBackdrop() { return el("dictModalBackdrop"); },
-  get dictModalCloseBtn() { return el("dictModalCloseBtn"); },
-  get dictModalDoneBtn() { return el("dictModalDoneBtn"); },
+
+  // Unified Settings Center Elements
+  get unifiedSettingsBackdrop() { return el("unifiedSettingsBackdrop"); },
+  get unifiedSettingsDialog() { return el("unifiedSettingsDialog"); },
+  get unifiedSettingsTitle() { return el("unifiedSettingsTitle"); },
+  get unifiedSettingsHeaderIcon() { return el("unifiedSettingsHeaderIcon"); },
+  get unifiedSettingsCloseBtn() { return el("unifiedSettingsCloseBtn"); },
+  get unifiedSettingsDoneBtn() { return el("unifiedSettingsDoneBtn"); },
+  get unifiedSettingsTabs() { return el("unifiedSettingsTabs"); },
+  get unifiedSettingsContent() { return el("unifiedSettingsContent"); },
+  get settingsSectionLanguageTitle() { return el("settingsSectionLanguageTitle"); },
+  get settingsLanguageLabel() { return el("settingsLanguageLabel"); },
+  get settingsLanguageDesc() { return el("settingsLanguageDesc"); },
+  get settingsLangControl() { return el("settingsLangControl"); },
+  get settingsLangEnBtn() { return el("settingsLangEnBtn"); },
+  get settingsLangJaBtn() { return el("settingsLangJaBtn"); },
+  get settingsSectionAppearanceTitle() { return el("settingsSectionAppearanceTitle"); },
+  get settingsThemeModeLabel() { return el("settingsThemeModeLabel"); },
+  get settingsThemeModeDesc() { return el("settingsThemeModeDesc"); },
+  get settingsThemeModeControl() { return el("settingsThemeModeControl"); },
+  get settingsThemeSystemBtn() { return el("settingsThemeSystemBtn"); },
+  get settingsThemeLightBtn() { return el("settingsThemeLightBtn"); },
+  get settingsThemeDarkBtn() { return el("settingsThemeDarkBtn"); },
+  get settingsThemeAutoBtn() { return el("settingsThemeAutoBtn"); },
+  get settingsThemeAutoStatus() { return el("settingsThemeAutoStatus"); },
+  get settingsLightThemeTitle() { return el("settingsLightThemeTitle"); },
+  get settingsLightThemeHint() { return el("settingsLightThemeHint"); },
+  get settingsLightThemeGrid() { return el("settingsLightThemeGrid"); },
+  get settingsGroupLayoutLabel() { return el("settingsGroupLayoutLabel"); },
+  get settingsGroupLayoutDesc() { return el("settingsGroupLayoutDesc"); },
+  get settingsGroupLayoutControl() { return el("settingsGroupLayoutControl"); },
+  get settingsLayoutGridBtn() { return el("settingsLayoutGridBtn"); },
+  get settingsLayoutRowsBtn() { return el("settingsLayoutRowsBtn"); },
+  get settingsSectionBackgroundTitle() { return el("settingsSectionBackgroundTitle"); },
+  get settingsBgEnabledToggle() { return el("settingsBgEnabledToggle"); },
+  get settingsBgEnableLabel() { return el("settingsBgEnableLabel"); },
+  get settingsBgEnableDesc() { return el("settingsBgEnableDesc"); },
+  get settingsOpenBgPickerBtn() { return el("settingsOpenBgPickerBtn"); },
+  get settingsOpenBgPickerIcon() { return el("settingsOpenBgPickerIcon"); },
+  get settingsOpenBgPickerText() { return el("settingsOpenBgPickerText"); },
+  get settingsTodoBehaviorHeader() { return el("settingsTodoBehaviorHeader"); },
+  get settingsTodoHoverOpenLabel() { return el("settingsTodoHoverOpenLabel"); },
+  get settingsTodoHoverOpenDesc() { return el("settingsTodoHoverOpenDesc"); },
+  get settingsTodoHoverOpenToggle() { return el("settingsTodoHoverOpenToggle"); },
+  get settingsTodoEdgeLabel() { return el("settingsTodoEdgeLabel"); },
+  get settingsTodoEdgeDesc() { return el("settingsTodoEdgeDesc"); },
+  get settingsTodoEdgeControl() { return el("settingsTodoEdgeControl"); },
+  get settingsTodoEdgeTopBtn() { return el("settingsTodoEdgeTopBtn"); },
+  get settingsTodoEdgeBottomBtn() { return el("settingsTodoEdgeBottomBtn"); },
+  get settingsTodoEdgeLeftBtn() { return el("settingsTodoEdgeLeftBtn"); },
+  get settingsTodoEdgeRightBtn() { return el("settingsTodoEdgeRightBtn"); },
+  get settingsTodoPinnedLabel() { return el("settingsTodoPinnedLabel"); },
+  get settingsTodoPinnedDesc() { return el("settingsTodoPinnedDesc"); },
+  get settingsTodoPinnedToggle() { return el("settingsTodoPinnedToggle"); },
+  get settingsTodoFocusHeader() { return el("settingsTodoFocusHeader"); },
+  get settingsTodoSoundLabel() { return el("settingsTodoSoundLabel"); },
+  get settingsTodoSoundDesc() { return el("settingsTodoSoundDesc"); },
+  get settingsTodoSoundToggle() { return el("settingsTodoSoundToggle"); },
+  get settingsTodoDurationLabel() { return el("settingsTodoDurationLabel"); },
+  get settingsTodoDurationDesc() { return el("settingsTodoDurationDesc"); },
+  get settingsTodoDurationControl() { return el("settingsTodoDurationControl"); },
+  get settingsTodoHiddenSitesHeader() { return el("settingsTodoHiddenSitesHeader"); },
+  get settingsTodoHiddenSitesDesc() { return el("settingsTodoHiddenSitesDesc"); },
+  get settingsTodoDisabledHostsList() { return el("settingsTodoDisabledHostsList"); },
+  get settingsOpenTodoDrawerBtn() { return el("settingsOpenTodoDrawerBtn"); },
+  get settingsOpenTodoDrawerIcon() { return el("settingsOpenTodoDrawerIcon"); },
+  get settingsOpenTodoDrawerText() { return el("settingsOpenTodoDrawerText"); },
+  get settingsSystemDataHeader() { return el("settingsSystemDataHeader"); },
+  get settingsSystemDataDesc() { return el("settingsSystemDataDesc"); },
+  get settingsImportBtn() { return el("settingsImportBtn"); },
+  get settingsImportBtnIcon() { return el("settingsImportBtnIcon"); },
+  get settingsImportBtnText() { return el("settingsImportBtnText"); },
+  get settingsExportBtn() { return el("settingsExportBtn"); },
+  get settingsExportBtnIcon() { return el("settingsExportBtnIcon"); },
+  get settingsExportBtnText() { return el("settingsExportBtnText"); },
+  get settingsSystemShortcutsHeader() { return el("settingsSystemShortcutsHeader"); },
+  get settingsSystemShortcutsDesc() { return el("settingsSystemShortcutsDesc"); },
+  get settingsShortcutStatusText() { return el("settingsShortcutStatusText"); },
+  get settingsShortcutSearchLabel() { return el("settingsShortcutSearchLabel"); },
+  get settingsShortcutPaletteLabel() { return el("settingsShortcutPaletteLabel"); },
+  get settingsShortcutDictLabel() { return el("settingsShortcutDictLabel"); },
+  get settingsShortcutTodoLabel() { return el("settingsShortcutTodoLabel"); },
+  get settingsShortcutEnvLabel() { return el("settingsShortcutEnvLabel"); },
+  get settingsConfigureShortcutsBtn() { return el("settingsConfigureShortcutsBtn"); },
+  get settingsShortcutFirefoxHint() { return el("settingsShortcutFirefoxHint"); },
+  get settingsSystemAboutHeader() { return el("settingsSystemAboutHeader"); },
+  get settingsAboutAppName() { return el("settingsAboutAppName"); },
+  get settingsAboutVersionLabel() { return el("settingsAboutVersionLabel"); },
+  get settingsAboutVersionVal() { return el("settingsAboutVersionVal"); },
+  get settingsAboutBuildLabel() { return el("settingsAboutBuildLabel"); },
+  get settingsAboutBuildVal() { return el("settingsAboutBuildVal"); },
+  get settingsAboutDictDbLabel() { return el("settingsAboutDictDbLabel"); },
+  get settingsAboutDictManifestLabel() { return el("settingsAboutDictManifestLabel"); },
+
+  get dictModalBackdrop() { return el("unifiedSettingsBackdrop") || el("dictModalBackdrop"); },
+  get dictModalCloseBtn() { return el("unifiedSettingsCloseBtn") || el("dictModalCloseBtn"); },
+  get dictModalDoneBtn() { return el("unifiedSettingsDoneBtn") || el("dictModalDoneBtn"); },
   get dictModalTitle() { return el("dictModalTitle"); },
+  get dictMasterEnableLabel() { return el("dictMasterEnableLabel"); },
+  get dictMasterDesc() { return el("dictMasterDesc"); },
   get dictMasterToggle() { return el("dictMasterToggle"); },
   get dictPacksHeader() { return el("dictPacksHeader"); },
   get dictPackJaTitle() { return el("dictPackJaTitle"); },
@@ -221,6 +333,10 @@ const elements = {
   get dictPackEnProgressText() { return el("dictPackEnProgressText"); },
   get dictInstallEnBtn() { return el("dictInstallEnBtn"); },
   get dictUninstallEnBtn() { return el("dictUninstallEnBtn"); },
+  get dictDefaultLangLabel() { return el("dictDefaultLangLabel"); },
+  get dictDefaultLangAutoOpt() { return el("dictDefaultLangAutoOpt"); },
+  get dictDefaultLangJaOpt() { return el("dictDefaultLangJaOpt"); },
+  get dictDefaultLangEnOpt() { return el("dictDefaultLangEnOpt"); },
   get dictDefaultLangSelect() { return el("dictDefaultLangSelect"); },
   get dictContextMenuToggle() { return el("dictContextMenuToggle"); },
   get dictTooltipToggle() { return el("dictTooltipToggle"); },
@@ -260,6 +376,9 @@ const elements = {
   get dictTtsTestServerJaBtn() { return el("dictTtsTestServerJaBtn"); },
   get dictTtsSpeedLabel() { return el("dictTtsSpeedLabel"); },
   get dictTtsSpeedSelect() { return el("dictTtsSpeedSelect"); },
+  get dictAiHeader() { return el("dictAiHeader"); },
+  get dictAiToggleLabel() { return el("dictAiToggleLabel"); },
+  get dictAiDesc() { return el("dictAiDesc"); },
   get dictAiToggle() { return el("dictAiToggle"); },
   get dictAiSettingsFields() { return el("dictAiSettingsFields"); },
   get dictTranslateToggle() { return el("dictTranslateToggle"); },
@@ -270,10 +389,14 @@ const elements = {
   get dictTranslateTargetJaOpt() { return el("dictTranslateTargetJaOpt"); },
   get dictTranslateTargetEnOpt() { return el("dictTranslateTargetEnOpt"); },
   get dictTranslateTargetZhOpt() { return el("dictTranslateTargetZhOpt"); },
+  get dictAiProviderLabel() { return el("dictAiProviderLabel"); },
   get dictAiProviderSelect() { return el("dictAiProviderSelect"); },
+  get dictAiApiKeyLabel() { return el("dictAiApiKeyLabel"); },
   get dictAiApiKeyInput() { return el("dictAiApiKeyInput"); },
   get dictAiSaveKeyBtn() { return el("dictAiSaveKeyBtn"); },
   get dictAiKeyStatus() { return el("dictAiKeyStatus"); },
+  get dictSourcesLicensesHeader() { return el("dictSourcesLicensesHeader"); },
+  get dictSourcesLicensesText() { return el("dictSourcesLicensesText"); },
   get dictModelTierFilterGroup() { return el("dictModelTierFilterGroup"); },
   get dictTierAllBtn() { return el("dictTierAllBtn"); },
   get dictTierFreeBtn() { return el("dictTierFreeBtn"); },
@@ -281,6 +404,7 @@ const elements = {
   get dictAiModelLabel() { return el("dictAiModelLabel"); },
   get dictAiModelInput() { return el("dictAiModelInput"); },
   get dictAiFetchModelsBtn() { return el("dictAiFetchModelsBtn"); },
+  get dictAiVerifyModelsBtn() { return el("dictAiVerifyModelsBtn"); },
   get dictAiModelSelect() { return el("dictAiModelSelect"); },
   get dictTranslateModelLabel() { return el("dictTranslateModelLabel"); },
   get dictTranslateModelInput() { return el("dictTranslateModelInput"); },
@@ -415,7 +539,12 @@ async function bootstrapApp() {
   await setGroupLayout(savedGroupLayout === "rows" ? "rows" : DEFAULT_GROUP_LAYOUT, { persist: false });
   updateI18nLabels();
   updateThemeButtonUI();
-  onThemeChange(() => updateThemeButtonUI());
+  onThemeChange(() => {
+    updateThemeButtonUI();
+    if (state.isUnifiedSettingsOpen) {
+      syncSettingsAppearanceUI();
+    }
+  });
 
   setupEventListeners();
   setupStorageSubscription();
@@ -533,6 +662,21 @@ function initStaticIcons() {
   if (elements.searchModalIcon) renderSvgIcon(elements.searchModalIcon, FEATURE_ICONS.search);
   if (elements.closeSearchIcon) renderSvgIcon(elements.closeSearchIcon, SVG_ICONS.close);
 
+  if (elements.openSettingsBtnIcon) renderSvgIcon(elements.openSettingsBtnIcon, SVG_ICONS.settings);
+  if (elements.unifiedSettingsHeaderIcon) renderSvgIcon(elements.unifiedSettingsHeaderIcon, SVG_ICONS.settings);
+  if (elements.unifiedSettingsCloseBtn?.querySelector(".icon-slot")) {
+    renderSvgIcon(elements.unifiedSettingsCloseBtn.querySelector(".icon-slot"), SVG_ICONS.close);
+  }
+  renderSvgIcon(el("settingsTabIcon-general"), SVG_ICONS.themeLight);
+  renderSvgIcon(el("settingsTabIcon-dictionary"), SVG_ICONS.book);
+  renderSvgIcon(el("settingsTabIcon-voice"), SVG_ICONS.speaker);
+  renderSvgIcon(el("settingsTabIcon-todo"), SVG_ICONS.checkSquare);
+  renderSvgIcon(el("settingsTabIcon-system"), SVG_ICONS.command);
+  if (elements.settingsOpenBgPickerIcon) renderSvgIcon(elements.settingsOpenBgPickerIcon, SVG_ICONS.wallpaper);
+  if (elements.settingsOpenTodoDrawerIcon) renderSvgIcon(elements.settingsOpenTodoDrawerIcon, SVG_ICONS.checkSquare);
+  if (elements.settingsImportBtnIcon) renderSvgIcon(elements.settingsImportBtnIcon, SVG_ICONS.import);
+  if (elements.settingsExportBtnIcon) renderSvgIcon(elements.settingsExportBtnIcon, SVG_ICONS.export);
+
   if (elements.moreMenuIcon) renderSvgIcon(elements.moreMenuIcon, SVG_ICONS.moreHorizontal);
   if (elements.shortcutsBtnIcon) renderSvgIcon(elements.shortcutsBtnIcon, SVG_ICONS.settings);
   if (elements.todoDrawerBtnIcon) renderSvgIcon(elements.todoDrawerBtnIcon, SVG_ICONS.checkSquare);
@@ -547,21 +691,44 @@ function updateI18nLabels() {
   const lang = getLanguage();
   const shortcutLabel = getPlatformSearchShortcutLabel();
   if (elements.currentLangLabel) elements.currentLangLabel.textContent = lang.toUpperCase();
+  if (elements.openSettingsBtn) {
+    elements.openSettingsBtn.title = t("settingsBtnTitle");
+    elements.openSettingsBtn.setAttribute("aria-label", t("settingsBtnTitle"));
+  }
+  if (elements.menuSectionContent) elements.menuSectionContent.textContent = t("menuSectionContent");
+  if (elements.menuSectionData) elements.menuSectionData.textContent = t("menuSectionData");
   if (elements.todoDrawerBtnText) elements.todoDrawerBtnText.textContent = t("moreTodoDrawer");
   if (elements.dictSettingsBtnText) elements.dictSettingsBtnText.textContent = t("moreDictSettings");
   if (elements.dictModalTitle) elements.dictModalTitle.textContent = t("dictModalTitle");
+  if (elements.dictMasterEnableLabel) elements.dictMasterEnableLabel.textContent = t("dictMasterEnable");
+  if (elements.dictMasterDesc) elements.dictMasterDesc.textContent = t("dictMasterDesc");
   if (elements.dictPacksHeader) elements.dictPacksHeader.textContent = t("dictPacksHeader");
   if (elements.dictPackJaTitle) elements.dictPackJaTitle.textContent = t("dictPackJaName");
   if (elements.dictPackJaDetails) elements.dictPackJaDetails.textContent = t("dictPackJaDesc");
   if (elements.dictPackEnTitle) elements.dictPackEnTitle.textContent = t("dictPackEnName");
   if (elements.dictPackEnDetails) elements.dictPackEnDetails.textContent = t("dictPackEnDesc");
   if (elements.dictLookupPrefsHeader) elements.dictLookupPrefsHeader.textContent = t("dictLookupPrefsHeader");
+  if (elements.dictDefaultLangLabel) elements.dictDefaultLangLabel.textContent = t("dictDefaultSourceLang");
+  if (elements.dictDefaultLangAutoOpt) elements.dictDefaultLangAutoOpt.textContent = t("dictLangAuto");
+  if (elements.dictDefaultLangJaOpt) elements.dictDefaultLangJaOpt.textContent = t("dictLangJa");
+  if (elements.dictDefaultLangEnOpt) elements.dictDefaultLangEnOpt.textContent = t("dictLangEn");
   if (elements.dictContextMenuToggleLabel) elements.dictContextMenuToggleLabel.textContent = t("dictContextMenuToggle");
   if (elements.dictContextMenuDesc) elements.dictContextMenuDesc.textContent = t("dictContextMenuDesc");
   if (elements.dictTooltipToggleLabel) elements.dictTooltipToggleLabel.textContent = t("dictTooltipToggle");
   if (elements.dictTooltipDesc) elements.dictTooltipDesc.textContent = t("dictTooltipDesc");
   if (elements.dictSelectionShortcutToggleLabel) elements.dictSelectionShortcutToggleLabel.textContent = t("dictSelectionShortcutToggle");
   if (elements.dictSelectionShortcutDesc) elements.dictSelectionShortcutDesc.textContent = t("dictSelectionShortcutDesc");
+  if (elements.dictAiHeader) elements.dictAiHeader.textContent = t("dictAiHeader");
+  if (elements.dictAiToggleLabel) elements.dictAiToggleLabel.textContent = t("dictAiToggle");
+  if (elements.dictAiDesc) elements.dictAiDesc.textContent = t("dictAiDesc");
+  if (elements.dictAiProviderLabel) elements.dictAiProviderLabel.textContent = t("dictAiProvider");
+  if (elements.dictAiApiKeyLabel) elements.dictAiApiKeyLabel.textContent = t("dictAiApiKey");
+  if (elements.dictAiSaveKeyBtn) elements.dictAiSaveKeyBtn.textContent = t("dictAiSaveKeyBtn");
+  if (elements.dictClearAiCacheBtn) elements.dictClearAiCacheBtn.textContent = t("dictClearAiCacheBtn");
+  if (elements.dictClearHistoryBtn) elements.dictClearHistoryBtn.textContent = t("dictClearHistoryBtn");
+  if (elements.dictSourcesLicensesHeader) elements.dictSourcesLicensesHeader.textContent = t("dictSourcesLicensesHeader");
+  if (elements.dictSourcesLicensesText) elements.dictSourcesLicensesText.textContent = t("dictSourcesLicensesText");
+  updateUnifiedSettingsI18n();
   if (elements.dictTtsHeader) elements.dictTtsHeader.textContent = t("dictTtsHeader");
   if (elements.dictTtsEngineLabel) elements.dictTtsEngineLabel.textContent = t("dictTtsEngineLabel");
   if (elements.dictTtsEngineBrowserOpt) elements.dictTtsEngineBrowserOpt.textContent = t("dictTtsEngineBrowser");
@@ -593,6 +760,7 @@ function updateI18nLabels() {
   if (elements.dictTranslateTargetEnOpt) elements.dictTranslateTargetEnOpt.textContent = t("dictTargetLangEn");
   if (elements.dictTranslateTargetZhOpt) elements.dictTranslateTargetZhOpt.textContent = t("dictTargetLangZh");
   if (elements.dictAiFetchModelsBtn) elements.dictAiFetchModelsBtn.textContent = t("dictAiFetchModelsBtn");
+  if (elements.dictAiVerifyModelsBtn) elements.dictAiVerifyModelsBtn.textContent = t("dictAiVerifyModelsBtn");
   if (elements.dictAiModelLabel) elements.dictAiModelLabel.textContent = t("dictAiExplainModel");
   if (elements.dictTranslateModelLabel) elements.dictTranslateModelLabel.textContent = t("dictTranslateModel");
   if (elements.dictTierAllBtn) elements.dictTierAllBtn.textContent = t("dictModelTierAll");
@@ -784,6 +952,140 @@ function setupEventListeners() {
     });
   }
 
+  // Open Unified Settings Center
+  elements.openSettingsBtn?.addEventListener("click", (e) => {
+    closeMoreMenu();
+    openUnifiedSettingsModal("general", e.currentTarget);
+  });
+
+  // Unified Settings Tab Switching & Keyboard Navigation
+  elements.unifiedSettingsTabs?.addEventListener("click", (e) => {
+    const tabBtn = e.target.closest?.("[data-settings-tab]");
+    const tabId = tabBtn?.dataset?.settingsTab;
+    if (tabId) {
+      switchUnifiedSettingsTab(tabId, { focusPanel: false });
+    }
+  });
+
+  elements.unifiedSettingsTabs?.addEventListener("keydown", (e) => {
+    const tabButtons = Array.from(elements.unifiedSettingsTabs.querySelectorAll("[data-settings-tab]"));
+    if (tabButtons.length === 0) return;
+    const currentIndex = tabButtons.indexOf(document.activeElement);
+    if (currentIndex === -1) return;
+
+    let nextIndex = -1;
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % tabButtons.length;
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = tabButtons.length - 1;
+    }
+
+    if (nextIndex !== -1) {
+      e.preventDefault();
+      const targetBtn = tabButtons[nextIndex];
+      const nextTabId = targetBtn?.dataset?.settingsTab;
+      if (nextTabId) {
+        switchUnifiedSettingsTab(nextTabId, { focusPanel: false });
+        targetBtn.focus();
+      }
+    }
+  });
+
+  // Unified Settings General & Appearance Controls
+  elements.settingsLangControl?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.("[data-lang]");
+    const nextLang = btn?.dataset?.lang;
+    if (!nextLang || (nextLang !== "en" && nextLang !== "ja")) return;
+    await applyLanguageChange(nextLang);
+  });
+
+  elements.settingsThemeModeControl?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.("[data-theme-mode]");
+    const nextMode = btn?.dataset?.themeMode;
+    if (!nextMode) return;
+    const res = await setThemeMode(nextMode);
+    updateThemeButtonUI();
+    syncSettingsAppearanceUI();
+    if (res?.notice) {
+      showThemeNotice(res.notice);
+    }
+  });
+
+  elements.settingsGroupLayoutControl?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.("[data-layout]");
+    const nextLayout = btn?.dataset?.layout;
+    if (!nextLayout) return;
+    await setGroupLayout(nextLayout);
+  });
+
+  elements.settingsBgEnabledToggle?.addEventListener("change", async (e) => {
+    await saveBgConfig({ enabled: Boolean(e.target.checked) });
+    await updateBackgroundUI(elements);
+  });
+
+  elements.settingsOpenBgPickerBtn?.addEventListener("click", () => {
+    closeUnifiedSettingsModal({ restoreFocus: false });
+    openBgSettingsModal(elements, openModal, closeModal);
+  });
+
+  // Unified Settings To-Do & Focus Controls
+  elements.settingsTodoHoverOpenToggle?.addEventListener("change", async (e) => {
+    await saveTodoSettings({ hoverOpen: Boolean(e.target.checked) });
+  });
+
+  elements.settingsTodoEdgeControl?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.("[data-todo-edge]");
+    const edge = btn?.dataset?.todoEdge;
+    if (!edge) return;
+    const updated = await saveTodoSettings({ edge });
+    syncSettingsTodoEdgeUI(updated.edge);
+  });
+
+  elements.settingsTodoPinnedToggle?.addEventListener("change", async (e) => {
+    await saveTodoSettings({ pinned: Boolean(e.target.checked) });
+  });
+
+  elements.settingsTodoSoundToggle?.addEventListener("change", async (e) => {
+    await saveTodoTimer({ soundEnabled: Boolean(e.target.checked) });
+  });
+
+  elements.settingsTodoDurationControl?.addEventListener("click", async (e) => {
+    const btn = e.target.closest?.("[data-todo-duration]");
+    const mins = Number(btn?.dataset?.todoDuration);
+    if (!Number.isFinite(mins) || mins <= 0) return;
+    const currentTimer = await loadTodoTimer();
+    const updated = currentTimer.status === "idle"
+      ? await resetTodoTimer(mins)
+      : await saveTodoTimer({ durationMin: mins });
+    syncSettingsTodoDurationUI(updated.durationMin);
+  });
+
+  elements.settingsOpenTodoDrawerBtn?.addEventListener("click", () => {
+    closeUnifiedSettingsModal({ restoreFocus: false });
+    if (typeof window !== "undefined" && window.__POWERLESS_TOY_TODO_DRAWER__?.open) {
+      window.__POWERLESS_TOY_TODO_DRAWER__.open();
+    }
+  });
+
+  // Unified Settings Data, Shortcuts & About Controls
+  elements.settingsImportBtn?.addEventListener("click", () => {
+    closeUnifiedSettingsModal({ restoreFocus: false });
+    openImportSourceModal();
+  });
+
+  elements.settingsExportBtn?.addEventListener("click", () => {
+    closeUnifiedSettingsModal({ restoreFocus: false });
+    handleExportBackup();
+  });
+
+  elements.settingsConfigureShortcutsBtn?.addEventListener("click", () => {
+    handleConfigureShortcutsFromSettings();
+  });
+
   // Dock Theme Button (UI-ACTION-001)
   elements.dockThemeBtn?.addEventListener("click", () => {
     openThemeModal();
@@ -810,13 +1112,13 @@ function setupEventListeners() {
   // Dictionary Settings Button (DICT-SETTINGS-001)
   elements.dictSettingsBtn?.addEventListener("click", () => {
     closeMoreMenu();
-    openDictSettingsModal();
+    openUnifiedSettingsModal("dictionary");
   });
 
-  elements.dictModalCloseBtn?.addEventListener("click", () => closeDictSettingsModal());
-  elements.dictModalDoneBtn?.addEventListener("click", () => closeDictSettingsModal());
+  elements.dictModalCloseBtn?.addEventListener("click", () => closeUnifiedSettingsModal());
+  elements.dictModalDoneBtn?.addEventListener("click", () => closeUnifiedSettingsModal());
   elements.dictModalBackdrop?.addEventListener("click", (e) => {
-    if (e.target === elements.dictModalBackdrop) closeDictSettingsModal();
+    if (e.target === elements.dictModalBackdrop) closeUnifiedSettingsModal();
   });
 
   elements.dictMasterToggle?.addEventListener("change", async (e) => {
@@ -1070,10 +1372,74 @@ function setupEventListeners() {
     }
   });
 
+  elements.dictAiVerifyModelsBtn?.addEventListener("click", async () => {
+    const btn = elements.dictAiVerifyModelsBtn;
+    const fetchBtn = elements.dictAiFetchModelsBtn;
+    const statusEl = elements.dictAiModelsStatus;
+    const provider = elements.dictAiProviderSelect?.value || "gemini";
+    const typedKey = elements.dictAiApiKeyInput?.value.trim() || undefined;
+
+    btn.disabled = true;
+    if (fetchBtn) fetchBtn.disabled = true;
+    btn.textContent = t("dictAiVerifyingModels");
+    if (statusEl) {
+      statusEl.style.display = "none";
+      statusEl.textContent = "";
+    }
+
+    try {
+      const result = await verifyAiModels({ provider, apiKey: typedKey });
+      const models = Array.isArray(result?.models) ? result.models : [];
+      dictFetchedModelsCache = models;
+
+      if (models.length > 0) {
+        const patch = {};
+        if (result.recommendedExplainModel) {
+          if (elements.dictAiModelInput) elements.dictAiModelInput.value = result.recommendedExplainModel;
+          patch.aiModel = result.recommendedExplainModel;
+        }
+        if (result.recommendedTranslateModel) {
+          if (elements.dictTranslateModelInput) elements.dictTranslateModelInput.value = result.recommendedTranslateModel;
+          patch.translateModel = result.recommendedTranslateModel;
+        }
+        if (Object.keys(patch).length > 0) {
+          await saveDictSettings(patch);
+        }
+      }
+
+      refreshDictModelDropdowns();
+
+      if (statusEl) {
+        statusEl.style.display = "block";
+        if (models.length === 0) {
+          statusEl.style.color = "var(--text-muted)";
+          statusEl.textContent = t("dictAiNoModelsFound");
+        } else if (result.verifiedCount > 0) {
+          statusEl.style.color = "var(--success)";
+          statusEl.textContent = t("dictAiModelsVerified", result.verifiedCount, result.unavailableCount);
+        } else {
+          statusEl.style.color = "var(--danger, #dc2626)";
+          statusEl.textContent = t("dictAiNoWorkingModels", result.unavailableCount);
+        }
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = "var(--danger, #dc2626)";
+        statusEl.textContent = err?.message || "Failed to verify models.";
+      }
+    } finally {
+      btn.disabled = false;
+      if (fetchBtn) fetchBtn.disabled = false;
+      btn.textContent = t("dictAiVerifyModelsBtn");
+    }
+  });
+
   elements.dictAiSaveKeyBtn?.addEventListener("click", async () => {
     const key = elements.dictAiApiKeyInput?.value.trim();
     await saveAiApiKey(key);
     if (elements.dictAiKeyStatus) {
+      elements.dictAiKeyStatus.textContent = t("dictAiKeySaved");
       elements.dictAiKeyStatus.style.display = "block";
       setTimeout(() => {
         if (elements.dictAiKeyStatus) elements.dictAiKeyStatus.style.display = "none";
@@ -1083,27 +1449,19 @@ function setupEventListeners() {
 
   elements.dictClearAiCacheBtn?.addEventListener("click", async () => {
     await clearAiCache();
-    alert("AI Cache cleared.");
+    alert(t("dictCacheClearedAlert"));
   });
 
   elements.dictClearHistoryBtn?.addEventListener("click", async () => {
     await clearHistory();
-    alert("Lookup history cleared.");
+    alert(t("dictHistoryClearedAlert"));
   });
 
-  // Toggle Language
+  // Toggle Language (legacy button fallback)
   elements.langToggleBtn?.addEventListener("click", async () => {
     closeMoreMenu();
     const nextLang = getLanguage() === "en" ? "ja" : "en";
-    setLanguage(nextLang);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("powerless_toy_lang", nextLang);
-    }
-    if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      await chrome.storage.local.set({ powerless_toy_lang: nextLang });
-    }
-    updateI18nLabels();
-    renderAll(false);
+    await applyLanguageChange(nextLang);
   });
 
   // Toggle Manage Mode
@@ -1478,6 +1836,14 @@ function applyGroupLayoutUI(layout = state.groupLayout) {
   if (elements.layoutRowsBtn) {
     elements.layoutRowsBtn.setAttribute("aria-pressed", normalized === "rows" ? "true" : "false");
   }
+  if (elements.settingsLayoutGridBtn) {
+    elements.settingsLayoutGridBtn.classList.toggle("is-active", normalized === "grid");
+    elements.settingsLayoutGridBtn.setAttribute("aria-pressed", normalized === "grid" ? "true" : "false");
+  }
+  if (elements.settingsLayoutRowsBtn) {
+    elements.settingsLayoutRowsBtn.classList.toggle("is-active", normalized === "rows");
+    elements.settingsLayoutRowsBtn.setAttribute("aria-pressed", normalized === "rows" ? "true" : "false");
+  }
 }
 
 async function setGroupLayout(layout, { persist = true } = {}) {
@@ -1641,31 +2007,34 @@ function openThemeModal() {
     {
       key: "system",
       title: t("themeSystem"),
-      desc: "Automatically match your operating system theme.",
+      desc: t("settingsThemeDescSystem"),
       icon: SVG_ICONS.themeSystem
     },
     {
       key: "light",
       title: t("themeLight"),
-      desc: "Bright, focused workbench suitable for daytime work.",
+      desc: t("settingsThemeDescLight"),
       icon: SVG_ICONS.themeLight
     },
     {
       key: "dark",
       title: t("themeDark"),
-      desc: "High-contrast dark surface suitable for low light.",
+      desc: t("settingsThemeDescDark"),
       icon: SVG_ICONS.themeDark
     },
     {
       key: "auto",
       title: t("themeAuto"),
-      desc: "Calculate local sunrise and sunset to switch automatically.",
+      desc: t("settingsThemeDescAuto"),
       icon: SVG_ICONS.themeAuto,
       badge: autoInfo
         ? `${autoInfo.resolvedTheme === "dark" ? t("themeDark") : t("themeLight")} · ${t(
             "nextTransitionLabel",
             autoInfo.nextTransitionType === "sunrise" ? t("sunriseText") : t("sunsetText"),
-            autoInfo.nextTransitionTimeStr
+            autoInfo.nextTransitionTimeStr ||
+              (autoInfo.nextTransitionDate instanceof Date
+                ? autoInfo.nextTransitionDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : "")
           )}`
         : null
     }
@@ -5504,7 +5873,9 @@ function populateDictModelSelect(selectEl, inputEl, models, tierFilter) {
     opt.value = m.id;
     const tierTag = m.tier === "free" ? t("dictModelTierFreeTag") : t("dictModelTierPaidTag");
     const namePart = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
-    opt.textContent = `[${tierTag}] ${namePart}`;
+    const prefix = m.quotaStatus === "verified" ? "✓ " : "";
+    const suffix = m.quotaStatus === "unavailable" ? ` — ✗ ${t("dictModelNoQuotaTag")}` : "";
+    opt.textContent = `${prefix}[${tierTag}] ${namePart}${suffix}`;
     selectEl.appendChild(opt);
   }
 
@@ -5825,10 +6196,439 @@ async function playServerTtsSample(langCode, btnEl) {
   }
 }
 
-async function openDictSettingsModal() {
-  if (!elements.dictModalBackdrop) return;
-  elements.dictModalBackdrop.style.display = "flex";
+const UNIFIED_SETTINGS_TABS = ["general", "dictionary", "voice", "todo", "system"];
+let cachedTodoDisabledHosts = [];
 
+async function applyLanguageChange(nextLang) {
+  if (nextLang !== "en" && nextLang !== "ja") return;
+  setLanguage(nextLang);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem("powerless_toy_lang", nextLang);
+    } catch {}
+  }
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    try {
+      await chrome.storage.local.set({ powerless_toy_lang: nextLang });
+    } catch {}
+  }
+  updateI18nLabels();
+  renderAll(false);
+  if (state.isUnifiedSettingsOpen) {
+    await refreshSettingsShortcutStatus();
+  }
+}
+
+function updateUnifiedSettingsI18n() {
+  const lang = getLanguage();
+  if (elements.unifiedSettingsTitle) elements.unifiedSettingsTitle.textContent = t("unifiedSettingsTitle");
+  if (elements.unifiedSettingsCloseBtn) {
+    elements.unifiedSettingsCloseBtn.setAttribute("aria-label", t("settingsCloseAria"));
+    elements.unifiedSettingsCloseBtn.title = t("settingsCloseAria");
+  }
+  if (elements.unifiedSettingsDoneBtn) elements.unifiedSettingsDoneBtn.textContent = t("settingsDoneBtn");
+  if (elements.unifiedSettingsTabs) {
+    elements.unifiedSettingsTabs.setAttribute("aria-label", t("settingsSidebarAria"));
+  }
+
+  const tabLabels = {
+    general: t("settingsTabGeneral"),
+    dictionary: t("settingsTabDictionary"),
+    voice: t("settingsTabVoice"),
+    todo: t("settingsTabTodo"),
+    system: t("settingsTabSystem")
+  };
+  for (const [id, label] of Object.entries(tabLabels)) {
+    const labelEl = el(`settingsTabLabel-${id}`);
+    if (labelEl) labelEl.textContent = label;
+  }
+
+  // General & Appearance
+  if (elements.settingsSectionLanguageTitle) elements.settingsSectionLanguageTitle.textContent = t("settingsSectionLanguage");
+  if (elements.settingsLanguageLabel) elements.settingsLanguageLabel.textContent = t("settingsLanguageLabel");
+  if (elements.settingsLanguageDesc) elements.settingsLanguageDesc.textContent = t("settingsLanguageDesc");
+  if (elements.settingsLangControl) elements.settingsLangControl.setAttribute("aria-label", t("settingsLanguageLabel"));
+  if (elements.settingsLangEnBtn) {
+    elements.settingsLangEnBtn.textContent = t("settingsLangEn");
+    elements.settingsLangEnBtn.classList.toggle("is-active", lang === "en");
+    elements.settingsLangEnBtn.setAttribute("aria-pressed", String(lang === "en"));
+  }
+  if (elements.settingsLangJaBtn) {
+    elements.settingsLangJaBtn.textContent = t("settingsLangJa");
+    elements.settingsLangJaBtn.classList.toggle("is-active", lang === "ja");
+    elements.settingsLangJaBtn.setAttribute("aria-pressed", String(lang === "ja"));
+  }
+
+  if (elements.settingsSectionAppearanceTitle) elements.settingsSectionAppearanceTitle.textContent = t("settingsSectionAppearance");
+  if (elements.settingsThemeModeLabel) elements.settingsThemeModeLabel.textContent = t("settingsThemeModeLabel");
+  if (elements.settingsThemeModeDesc) elements.settingsThemeModeDesc.textContent = t("settingsThemeModeDesc");
+  if (elements.settingsThemeModeControl) elements.settingsThemeModeControl.setAttribute("aria-label", t("settingsThemeModeLabel"));
+  if (elements.settingsThemeSystemBtn) elements.settingsThemeSystemBtn.textContent = t("themeSystem");
+  if (elements.settingsThemeLightBtn) elements.settingsThemeLightBtn.textContent = t("themeLight");
+  if (elements.settingsThemeDarkBtn) elements.settingsThemeDarkBtn.textContent = t("themeDark");
+  if (elements.settingsThemeAutoBtn) elements.settingsThemeAutoBtn.textContent = t("settingsThemeAutoOption");
+  if (elements.settingsLightThemeTitle) elements.settingsLightThemeTitle.textContent = t("lightThemeSectionTitle");
+  if (elements.settingsLightThemeHint) elements.settingsLightThemeHint.textContent = t("lightThemeSectionHint");
+  renderSettingsLightThemeGrid();
+
+  if (elements.settingsGroupLayoutLabel) elements.settingsGroupLayoutLabel.textContent = t("settingsGroupLayoutLabel");
+  if (elements.settingsGroupLayoutDesc) elements.settingsGroupLayoutDesc.textContent = t("settingsGroupLayoutDesc");
+  if (elements.settingsGroupLayoutControl) elements.settingsGroupLayoutControl.setAttribute("aria-label", t("settingsGroupLayoutLabel"));
+  if (elements.settingsLayoutGridBtn) elements.settingsLayoutGridBtn.textContent = t("settingsLayoutGrid");
+  if (elements.settingsLayoutRowsBtn) elements.settingsLayoutRowsBtn.textContent = t("settingsLayoutRows");
+  applyGroupLayoutUI(state.groupLayout);
+
+  if (elements.settingsSectionBackgroundTitle) elements.settingsSectionBackgroundTitle.textContent = t("settingsSectionBackground");
+  if (elements.settingsBgEnableLabel) elements.settingsBgEnableLabel.textContent = t("settingsBgEnableLabel");
+  if (elements.settingsBgEnableDesc) elements.settingsBgEnableDesc.textContent = t("bgEnableDesc");
+  if (elements.settingsOpenBgPickerText) elements.settingsOpenBgPickerText.textContent = t("settingsBgPickerBtn");
+
+  // To-Do & Focus
+  if (elements.settingsTodoBehaviorHeader) elements.settingsTodoBehaviorHeader.textContent = t("settingsTodoBehaviorHeader");
+  if (elements.settingsTodoHoverOpenLabel) elements.settingsTodoHoverOpenLabel.textContent = t("settingsTodoHoverOpenLabel");
+  if (elements.settingsTodoHoverOpenDesc) elements.settingsTodoHoverOpenDesc.textContent = t("settingsTodoHoverOpenDesc");
+  if (elements.settingsTodoEdgeLabel) elements.settingsTodoEdgeLabel.textContent = t("settingsTodoEdgeLabel");
+  if (elements.settingsTodoEdgeDesc) elements.settingsTodoEdgeDesc.textContent = t("settingsTodoEdgeDesc");
+  if (elements.settingsTodoEdgeControl) elements.settingsTodoEdgeControl.setAttribute("aria-label", t("settingsTodoEdgeLabel"));
+  if (elements.settingsTodoEdgeTopBtn) elements.settingsTodoEdgeTopBtn.textContent = t("settingsTodoEdgeTop");
+  if (elements.settingsTodoEdgeBottomBtn) elements.settingsTodoEdgeBottomBtn.textContent = t("settingsTodoEdgeBottom");
+  if (elements.settingsTodoEdgeLeftBtn) elements.settingsTodoEdgeLeftBtn.textContent = t("settingsTodoEdgeLeft");
+  if (elements.settingsTodoEdgeRightBtn) elements.settingsTodoEdgeRightBtn.textContent = t("settingsTodoEdgeRight");
+  if (elements.settingsTodoPinnedLabel) elements.settingsTodoPinnedLabel.textContent = t("settingsTodoPinnedLabel");
+  if (elements.settingsTodoPinnedDesc) elements.settingsTodoPinnedDesc.textContent = t("settingsTodoPinnedDesc");
+  if (elements.settingsTodoFocusHeader) elements.settingsTodoFocusHeader.textContent = t("settingsTodoFocusHeader");
+  if (elements.settingsTodoSoundLabel) elements.settingsTodoSoundLabel.textContent = t("settingsTodoSoundLabel");
+  if (elements.settingsTodoSoundDesc) elements.settingsTodoSoundDesc.textContent = t("settingsTodoSoundDesc");
+  if (elements.settingsTodoDurationLabel) elements.settingsTodoDurationLabel.textContent = t("settingsTodoDurationLabel");
+  if (elements.settingsTodoDurationDesc) elements.settingsTodoDurationDesc.textContent = t("settingsTodoDurationDesc");
+  if (elements.settingsTodoDurationControl) elements.settingsTodoDurationControl.setAttribute("aria-label", t("settingsTodoDurationLabel"));
+  if (elements.settingsTodoHiddenSitesHeader) elements.settingsTodoHiddenSitesHeader.textContent = t("settingsTodoHiddenSitesHeader");
+  if (elements.settingsTodoHiddenSitesDesc) elements.settingsTodoHiddenSitesDesc.textContent = t("settingsTodoHiddenSitesDesc");
+  if (elements.settingsOpenTodoDrawerText) elements.settingsOpenTodoDrawerText.textContent = t("settingsTodoOpenDrawerBtn");
+  renderSettingsTodoDisabledHosts(cachedTodoDisabledHosts);
+
+  // Data, Shortcuts & About
+  if (elements.settingsSystemDataHeader) elements.settingsSystemDataHeader.textContent = t("settingsSystemDataHeader");
+  if (elements.settingsSystemDataDesc) elements.settingsSystemDataDesc.textContent = t("settingsSystemDataDesc");
+  if (elements.settingsImportBtnText) elements.settingsImportBtnText.textContent = t("importBtn");
+  if (elements.settingsExportBtnText) elements.settingsExportBtnText.textContent = t("exportBtn");
+  if (elements.settingsSystemShortcutsHeader) elements.settingsSystemShortcutsHeader.textContent = t("settingsSystemShortcutsHeader");
+  if (elements.settingsSystemShortcutsDesc) elements.settingsSystemShortcutsDesc.textContent = t("settingsSystemShortcutsDesc");
+  if (elements.settingsShortcutSearchLabel) elements.settingsShortcutSearchLabel.textContent = t("settingsShortcutSearchLabel");
+  if (elements.settingsShortcutPaletteLabel) elements.settingsShortcutPaletteLabel.textContent = t("settingsShortcutPaletteLabel");
+  if (elements.settingsShortcutDictLabel) elements.settingsShortcutDictLabel.textContent = t("settingsShortcutDictLabel");
+  if (elements.settingsShortcutTodoLabel) elements.settingsShortcutTodoLabel.textContent = t("settingsShortcutTodoLabel");
+  if (elements.settingsShortcutEnvLabel) elements.settingsShortcutEnvLabel.textContent = t("settingsShortcutEnvLabel");
+  if (elements.settingsConfigureShortcutsBtn) elements.settingsConfigureShortcutsBtn.textContent = t("settingsConfigureShortcutsBtn");
+  if (elements.settingsSystemAboutHeader) elements.settingsSystemAboutHeader.textContent = t("settingsSystemAboutHeader");
+  if (elements.settingsAboutAppName) elements.settingsAboutAppName.textContent = t("settingsAboutAppName");
+  if (elements.settingsAboutVersionLabel) elements.settingsAboutVersionLabel.textContent = t("settingsAboutVersionLabel");
+  if (elements.settingsAboutBuildLabel) elements.settingsAboutBuildLabel.textContent = t("settingsAboutBuildLabel");
+  if (elements.settingsAboutDictDbLabel) elements.settingsAboutDictDbLabel.textContent = t("settingsAboutDictDbLabel");
+  if (elements.settingsAboutDictManifestLabel) elements.settingsAboutDictManifestLabel.textContent = t("settingsAboutDictManifestLabel");
+
+  syncSettingsAppearanceUI();
+}
+
+function renderSettingsLightThemeGrid() {
+  const grid = elements.settingsLightThemeGrid;
+  if (!grid || typeof document === "undefined") return;
+  const currentLight = getLightTheme();
+  grid.replaceChildren();
+
+  for (const preset of LIGHT_THEME_PALETTE_OPTIONS) {
+    const isSelected = currentLight === preset.key;
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `theme-palette-card ${isSelected ? "selected" : ""}`;
+    card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    card.setAttribute("data-light-preset", preset.key);
+
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "theme-swatch-row";
+    swatchRow.setAttribute("aria-hidden", "true");
+    for (const color of preset.swatches) {
+      const dot = document.createElement("span");
+      dot.className = "theme-swatch-dot";
+      dot.style.backgroundColor = color;
+      swatchRow.appendChild(dot);
+    }
+    card.appendChild(swatchRow);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "theme-palette-name";
+    nameEl.textContent = t(preset.titleKey);
+    card.appendChild(nameEl);
+
+    const descEl = document.createElement("span");
+    descEl.className = "theme-palette-desc";
+    descEl.textContent = t(preset.descKey);
+    card.appendChild(descEl);
+
+    card.addEventListener("click", async () => {
+      await setLightTheme(preset.key);
+      updateThemeButtonUI();
+      syncSettingsAppearanceUI();
+    });
+
+    grid.appendChild(card);
+  }
+}
+
+function syncSettingsAppearanceUI() {
+  const lang = getLanguage();
+  if (elements.settingsLangEnBtn) {
+    elements.settingsLangEnBtn.classList.toggle("is-active", lang === "en");
+    elements.settingsLangEnBtn.setAttribute("aria-pressed", String(lang === "en"));
+  }
+  if (elements.settingsLangJaBtn) {
+    elements.settingsLangJaBtn.classList.toggle("is-active", lang === "ja");
+    elements.settingsLangJaBtn.setAttribute("aria-pressed", String(lang === "ja"));
+  }
+
+  const mode = getThemeMode();
+  if (elements.settingsThemeModeControl) {
+    const modeBtns = elements.settingsThemeModeControl.querySelectorAll("[data-theme-mode]");
+    modeBtns.forEach((btn) => {
+      const isMatch = btn.dataset.themeMode === mode;
+      btn.classList.toggle("is-active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    });
+  }
+
+  if (elements.settingsThemeAutoStatus) {
+    const autoInfo = getAutoInfo();
+    if (mode === "auto" && autoInfo) {
+      const schemeText = autoInfo.resolvedTheme === "dark" ? t("themeDark") : t("themeLight");
+      const transType = autoInfo.isDay ? t("sunsetText") : t("sunriseText");
+      const timeStr = autoInfo.nextTransitionTimeStr ||
+        (autoInfo.nextTransitionDate instanceof Date
+          ? autoInfo.nextTransitionDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "");
+      elements.settingsThemeAutoStatus.textContent = timeStr
+        ? `${t("themeAuto")}: ${schemeText} · ${t("nextTransitionLabel", transType, timeStr)}`
+        : `${t("themeAuto")}: ${schemeText}`;
+      elements.settingsThemeAutoStatus.style.display = "block";
+    } else {
+      elements.settingsThemeAutoStatus.style.display = "none";
+      elements.settingsThemeAutoStatus.textContent = "";
+    }
+  }
+
+  const activeLight = getLightTheme();
+  if (elements.settingsLightThemeGrid) {
+    const cards = elements.settingsLightThemeGrid.querySelectorAll("[data-light-preset]");
+    cards.forEach((card) => {
+      const isMatch = card.dataset.lightPreset === activeLight;
+      card.classList.toggle("selected", isMatch);
+      card.setAttribute("aria-pressed", String(isMatch));
+    });
+  }
+
+  applyGroupLayoutUI(state.groupLayout);
+}
+
+function syncSettingsTodoEdgeUI(edge) {
+  if (!elements.settingsTodoEdgeControl) return;
+  const buttons = elements.settingsTodoEdgeControl.querySelectorAll("[data-todo-edge]");
+  buttons.forEach((btn) => {
+    const isMatch = btn.dataset.todoEdge === edge;
+    btn.classList.toggle("is-active", isMatch);
+    btn.setAttribute("aria-pressed", String(isMatch));
+  });
+}
+
+function syncSettingsTodoDurationUI(durationMin) {
+  if (!elements.settingsTodoDurationControl) return;
+  const durStr = String(durationMin || 25);
+  const buttons = elements.settingsTodoDurationControl.querySelectorAll("[data-todo-duration]");
+  buttons.forEach((btn) => {
+    const isMatch = btn.dataset.todoDuration === durStr;
+    btn.classList.toggle("is-active", isMatch);
+    btn.setAttribute("aria-pressed", String(isMatch));
+  });
+}
+
+function renderSettingsTodoDisabledHosts(hosts = []) {
+  cachedTodoDisabledHosts = Array.isArray(hosts) ? [...hosts] : [];
+  const listEl = elements.settingsTodoDisabledHostsList;
+  if (!listEl || typeof document === "undefined") return;
+  listEl.replaceChildren();
+
+  if (cachedTodoDisabledHosts.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "settings-hidden-hosts-empty";
+    empty.textContent = t("settingsTodoNoHiddenSites");
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const host of cachedTodoDisabledHosts) {
+    const row = document.createElement("div");
+    row.className = "settings-hidden-host-item";
+
+    const hostSpan = document.createElement("span");
+    hostSpan.className = "settings-hidden-host-name";
+    hostSpan.textContent = host;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn btn-ghost btn-sm";
+    removeBtn.textContent = t("settingsTodoRemoveSiteBtn");
+    removeBtn.addEventListener("click", async () => {
+      const current = await loadTodoSettings();
+      const nextHosts = (current.disabledHosts || []).filter((h) => h !== host);
+      const updated = await saveTodoSettings({ disabledHosts: nextHosts });
+      renderSettingsTodoDisabledHosts(updated.disabledHosts || []);
+    });
+
+    row.appendChild(hostSpan);
+    row.appendChild(removeBtn);
+    listEl.appendChild(row);
+  }
+}
+
+async function hydrateGeneralSettings() {
+  renderSettingsLightThemeGrid();
+  syncSettingsAppearanceUI();
+  try {
+    const bgConfig = await getBgConfig();
+    if (elements.settingsBgEnabledToggle) {
+      elements.settingsBgEnabledToggle.checked = Boolean(bgConfig?.enabled);
+    }
+  } catch {}
+}
+
+async function hydrateTodoSettings() {
+  try {
+    const [todoSettings, todoTimer] = await Promise.all([
+      loadTodoSettings(),
+      loadTodoTimer()
+    ]);
+    if (elements.settingsTodoHoverOpenToggle) {
+      elements.settingsTodoHoverOpenToggle.checked = todoSettings.hoverOpen !== false;
+    }
+    syncSettingsTodoEdgeUI(todoSettings.edge || "right");
+    if (elements.settingsTodoPinnedToggle) {
+      elements.settingsTodoPinnedToggle.checked = Boolean(todoSettings.pinned);
+    }
+    if (elements.settingsTodoSoundToggle) {
+      elements.settingsTodoSoundToggle.checked = todoTimer.soundEnabled !== false;
+    }
+    syncSettingsTodoDurationUI(todoTimer.durationMin || 25);
+    renderSettingsTodoDisabledHosts(todoSettings.disabledHosts || []);
+  } catch {}
+}
+
+async function refreshSettingsShortcutStatus() {
+  const statusEl = elements.settingsShortcutStatusText;
+  if (!statusEl) return;
+
+  let shortcutText = "";
+  let hasApi = false;
+  if (typeof chrome !== "undefined" && chrome.commands?.getAll) {
+    try {
+      hasApi = true;
+      const commands = await chrome.commands.getAll();
+      const cmd = Array.isArray(commands)
+        ? commands.find((c) => c.name === "open-bookmark-search")
+        : null;
+      shortcutText = cmd?.shortcut || "";
+    } catch {
+      hasApi = false;
+    }
+  }
+
+  if (shortcutText) {
+    statusEl.textContent = t("settingsShortcutStatusBound", shortcutText);
+    statusEl.style.display = "block";
+  } else if (hasApi) {
+    statusEl.textContent = t("settingsShortcutStatusUnbound");
+    statusEl.style.display = "block";
+  } else {
+    statusEl.style.display = "none";
+  }
+}
+
+async function hydrateSystemSettings() {
+  const manifest = typeof chrome !== "undefined" && chrome.runtime?.getManifest
+    ? chrome.runtime.getManifest()
+    : null;
+  const version = manifest?.version || "0.7.0";
+  const buildVal = manifest?.version_name || `v${version}`;
+  if (elements.settingsAboutVersionVal) elements.settingsAboutVersionVal.textContent = version;
+  if (elements.settingsAboutBuildVal) elements.settingsAboutBuildVal.textContent = buildVal;
+  if (elements.settingsShortcutFirefoxHint) {
+    elements.settingsShortcutFirefoxHint.style.display = "none";
+    elements.settingsShortcutFirefoxHint.textContent = "";
+  }
+  await refreshSettingsShortcutStatus();
+}
+
+function handleConfigureShortcutsFromSettings() {
+  const isFirefox =
+    typeof navigator !== "undefined" && /firefox/i.test(navigator.userAgent || "");
+
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    try {
+      chrome.runtime.sendMessage({ type: "OPEN_SHORTCUTS_SETTINGS" }, (resp) => {
+        if (chrome.runtime?.lastError) {
+          openExtensionShortcutSettings();
+          return;
+        }
+        if (resp && resp.isFirefox) {
+          if (elements.settingsShortcutFirefoxHint) {
+            elements.settingsShortcutFirefoxHint.textContent = t("settingsFirefoxShortcutHint");
+            elements.settingsShortcutFirefoxHint.style.display = "block";
+          }
+        }
+      });
+      return;
+    } catch {}
+  }
+
+  if (isFirefox && elements.settingsShortcutFirefoxHint) {
+    elements.settingsShortcutFirefoxHint.textContent = t("settingsFirefoxShortcutHint");
+    elements.settingsShortcutFirefoxHint.style.display = "block";
+    return;
+  }
+
+  openExtensionShortcutSettings();
+}
+
+function switchUnifiedSettingsTab(tabId = "general", { focusPanel = false } = {}) {
+  const nextTab = UNIFIED_SETTINGS_TABS.includes(tabId) ? tabId : "general";
+  state.activeSettingsTab = nextTab;
+
+  for (const id of UNIFIED_SETTINGS_TABS) {
+    const isMatch = id === nextTab;
+    const tabBtn = el(`settingsTab-${id}`);
+    const panelEl = el(`settingsPanel-${id}`);
+
+    if (tabBtn) {
+      tabBtn.classList.toggle("is-active", isMatch);
+      tabBtn.setAttribute("aria-selected", isMatch ? "true" : "false");
+      tabBtn.setAttribute("tabindex", isMatch ? "0" : "-1");
+    }
+    if (panelEl) {
+      panelEl.classList.toggle("is-active", isMatch);
+      panelEl.style.display = isMatch ? "flex" : "none";
+    }
+  }
+
+  if (elements.unifiedSettingsContent) {
+    elements.unifiedSettingsContent.scrollTop = 0;
+  }
+
+  if (focusPanel) {
+    const activePanel = el(`settingsPanel-${nextTab}`);
+    if (activePanel && typeof activePanel.focus === "function") {
+      activePanel.focus();
+    }
+  }
+}
+
+async function hydrateDictAndTtsSettings() {
   const [settings, keyStatus, installedPacks] = await Promise.all([
     getDictSettings(),
     getAiApiKeyStatus().catch(() => ({ hasKey: false })),
@@ -5925,16 +6725,67 @@ async function openDictSettingsModal() {
   if (elements.dictAiApiKeyInput) {
     elements.dictAiApiKeyInput.value = "";
     elements.dictAiApiKeyInput.placeholder = keyStatus?.hasKey
-      ? "•••••••••••••••• (API Key set. Enter new key to replace)"
-      : "Enter API Key...";
+      ? t("dictAiKeyReplacePlaceholder")
+      : t("dictAiKeyInputPlaceholder");
   }
 
   if (elements.dictAiKeyStatus) {
     elements.dictAiKeyStatus.style.display = keyStatus?.hasKey ? "block" : "none";
     elements.dictAiKeyStatus.textContent = keyStatus?.hasKey
-      ? "✓ API Key configured"
+      ? t("dictAiKeyConfigured")
       : "";
   }
+}
+
+async function openUnifiedSettingsModal(tabId = "general", triggerEl = null) {
+  const backdrop = elements.unifiedSettingsBackdrop || elements.dictModalBackdrop;
+  if (!backdrop) return;
+
+  state.settingsTriggerElement =
+    triggerEl ||
+    (typeof document !== "undefined" ? document.activeElement : null) ||
+    elements.openSettingsBtn;
+  state.isUnifiedSettingsOpen = true;
+  if (elements.openSettingsBtn) {
+    elements.openSettingsBtn.setAttribute("aria-expanded", "true");
+  }
+
+  backdrop.style.display = "flex";
+  updateUnifiedSettingsI18n();
+  switchUnifiedSettingsTab(tabId, { focusPanel: false });
+
+  await Promise.all([
+    hydrateGeneralSettings(),
+    hydrateDictAndTtsSettings(),
+    hydrateTodoSettings(),
+    hydrateSystemSettings()
+  ]);
+
+  const activeTabBtn = el(`settingsTab-${state.activeSettingsTab}`);
+  if (activeTabBtn && typeof activeTabBtn.focus === "function") {
+    activeTabBtn.focus();
+  }
+}
+
+function closeUnifiedSettingsModal({ restoreFocus = true } = {}) {
+  stopDictTtsTestPlayback();
+  const backdrop = elements.unifiedSettingsBackdrop || elements.dictModalBackdrop;
+  if (backdrop) {
+    backdrop.style.display = "none";
+  }
+  state.isUnifiedSettingsOpen = false;
+  if (elements.openSettingsBtn) {
+    elements.openSettingsBtn.setAttribute("aria-expanded", "false");
+  }
+  const prevTrigger = state.settingsTriggerElement;
+  state.settingsTriggerElement = null;
+  if (restoreFocus && prevTrigger && typeof prevTrigger.focus === "function") {
+    prevTrigger.focus();
+  }
+}
+
+async function openDictSettingsModal() {
+  return openUnifiedSettingsModal("dictionary");
 }
 
 function updatePackUI(lang, isInstalled) {
@@ -5957,9 +6808,7 @@ function updatePackUI(lang, isInstalled) {
 }
 
 function closeDictSettingsModal() {
-  stopDictTtsTestPlayback();
-  if (!elements.dictModalBackdrop) return;
-  elements.dictModalBackdrop.style.display = "none";
+  closeUnifiedSettingsModal();
 }
 
 async function handleInstallPack(packId) {
@@ -6521,6 +7370,15 @@ function handleSearchDialogKeydown(e) {
 }
 
 function handleGlobalSearchKeydown(e) {
+  if (state.isUnifiedSettingsOpen) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeUnifiedSettingsModal();
+    }
+    return;
+  }
+
   if (state.isSearchOpen) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -6537,7 +7395,7 @@ function handleGlobalSearchKeydown(e) {
 
   const activeEl = typeof document !== "undefined" ? document.activeElement : null;
   const hasOpenPopover = elements.bgPopoverContainer?.style?.display === "block";
-  const hasBlockingModal = Boolean(state.activeModal || hasOpenPopover);
+  const hasBlockingModal = Boolean(state.activeModal || state.isUnifiedSettingsOpen || hasOpenPopover);
 
   const decision = evaluateSearchShortcut(e, {
     activeElement: activeEl,
@@ -6611,6 +7469,9 @@ export {
   updateGroupLinksExpandState,
   openSearchModal,
   closeSearchModal,
+  openUnifiedSettingsModal,
+  closeUnifiedSettingsModal,
+  switchUnifiedSettingsTab,
   refreshSearchResults,
   handleSearchDialogKeydown,
   handleGlobalSearchKeydown,

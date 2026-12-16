@@ -36,18 +36,27 @@
           <kbd id="searchShortcutBadge" class="search-shortcut-kbd" aria-hidden="true">⌘K</kbd>
         </button>
 
+        <!-- Unified Settings Center Trigger -->
+        <button id="openSettingsBtn" class="btn btn-ghost btn-sm btn-icon header-settings-btn" type="button" title="Settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false">
+          <span id="openSettingsBtnIcon" class="icon-slot" aria-hidden="true"></span>
+        </button>
+
         <!-- More Menu Action (UI-ACTION-001) -->
         <div class="more-menu-wrapper" id="moreMenuWrapper">
           <button id="moreMenuBtn" class="btn btn-ghost btn-sm btn-icon" type="button" title="More Actions" aria-label="More Actions" aria-haspopup="menu" aria-expanded="false">
             <span id="moreMenuIcon" class="icon-slot" aria-hidden="true"></span>
           </button>
           <div id="moreMenuDropdown" class="more-menu-dropdown" role="menu" style="display: none;">
-            <!-- Content Management -->
-            <div class="menu-section-label" id="menuSectionContent">Content</div>
+            <!-- Quick Operational Actions -->
+            <div class="menu-section-label" id="menuSectionContent">Actions</div>
             <button id="toggleManageBtn" class="menu-item" role="menuitem" type="button">
               <span id="manageBtnIcon" class="icon-slot" aria-hidden="true"></span>
               <span class="manage-active-indicator" id="manageIndicator" style="display: none;"></span>
               <span id="manageBtnText">Manage Bookmarks</span>
+            </button>
+            <button id="todoDrawerBtn" class="menu-item" role="menuitem" type="button">
+              <span id="todoDrawerBtnIcon" class="icon-slot" aria-hidden="true"></span>
+              <span id="todoDrawerBtnText">To-Do Drawer</span>
             </button>
             <div class="menu-divider"></div>
             <!-- Data Management -->
@@ -59,25 +68,6 @@
             <button id="exportBackupBtn" class="menu-item" role="menuitem" type="button">
               <span id="exportBtnIcon" class="icon-slot" aria-hidden="true"></span>
               <span id="exportBtnText">Export Bookmarks</span>
-            </button>
-            <div class="menu-divider"></div>
-            <!-- Preferences -->
-            <div class="menu-section-label" id="menuSectionPreferences">Preferences</div>
-            <button id="todoDrawerBtn" class="menu-item" role="menuitem" type="button">
-              <span id="todoDrawerBtnIcon" class="icon-slot" aria-hidden="true"></span>
-              <span id="todoDrawerBtnText">To-Do Drawer</span>
-            </button>
-            <button id="dictSettingsBtn" class="menu-item" role="menuitem" type="button">
-              <span id="dictSettingsBtnIcon" class="icon-slot" aria-hidden="true"></span>
-              <span id="dictSettingsBtnText">Dictionary Settings</span>
-            </button>
-            <button id="langToggleBtn" class="menu-item" role="menuitem" type="button">
-              <span id="langBtnIcon" class="icon-slot" aria-hidden="true"></span>
-              <span id="currentLangLabel">Language: EN / JA</span>
-            </button>
-            <button id="shortcutsBtn" class="menu-item" role="menuitem" type="button">
-              <span id="shortcutsBtnIcon" class="icon-slot" aria-hidden="true"></span>
-              <span id="shortcutsBtnText">Keyboard Shortcuts</span>
             </button>
           </div>
         </div>
@@ -286,289 +276,576 @@
     </div>
   </div>
 
-  <!-- Dictionary Settings Modal (DICT-SETTINGS-001) -->
-  <div class="modal-backdrop" id="dictModalBackdrop" style="display: none;">
-    <div class="modal-dialog modal-dialog-lg" role="dialog" aria-modal="true" aria-labelledby="dictModalTitle">
-      <div class="modal-header">
-        <h2 class="modal-title" id="dictModalTitle">Offline Dictionary Settings</h2>
-        <button id="dictModalCloseBtn" class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Close">
+  <!-- Unified Settings Center Modal -->
+  <div class="modal-backdrop unified-settings-backdrop" id="unifiedSettingsBackdrop" style="display: none;">
+    <div class="modal-dialog unified-settings-dialog" id="unifiedSettingsDialog" role="dialog" aria-modal="true" aria-labelledby="unifiedSettingsTitle">
+      <div class="modal-header unified-settings-header">
+        <div class="unified-settings-title-wrap">
+          <span id="unifiedSettingsHeaderIcon" class="icon-slot unified-settings-header-icon" aria-hidden="true"></span>
+          <h2 class="modal-title" id="unifiedSettingsTitle">Settings</h2>
+        </div>
+        <button id="unifiedSettingsCloseBtn" class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Close settings" title="Close settings">
           <span class="icon-slot" aria-hidden="true"></span>
         </button>
       </div>
 
-      <div class="modal-body" style="max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 20px;">
-        <!-- Master Enable Toggle -->
-        <div class="dict-setting-card">
-          <div class="dict-toggle-row">
-            <div>
-              <div class="dict-setting-label" id="dictMasterEnableLabel">Enable Offline Dictionary</div>
-              <div class="dict-setting-desc" id="dictMasterDesc">Search definitions and linguistic knowledge completely offline with zero telemetry.</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="dictMasterToggle">
-              <span class="slider round"></span>
-            </label>
+      <div class="unified-settings-shell">
+        <aside class="unified-settings-sidebar">
+          <div class="unified-settings-nav" id="unifiedSettingsTabs" role="tablist" aria-label="Settings categories" aria-orientation="vertical">
+            <button type="button" class="unified-settings-tab is-active" id="settingsTab-general" role="tab" data-settings-tab="general" aria-controls="settingsPanel-general" aria-selected="true">
+              <span class="icon-slot unified-settings-tab-icon" id="settingsTabIcon-general" aria-hidden="true"></span>
+              <span class="unified-settings-tab-label" id="settingsTabLabel-general">General &amp; Appearance</span>
+            </button>
+            <button type="button" class="unified-settings-tab" id="settingsTab-dictionary" role="tab" data-settings-tab="dictionary" aria-controls="settingsPanel-dictionary" aria-selected="false">
+              <span class="icon-slot unified-settings-tab-icon" id="settingsTabIcon-dictionary" aria-hidden="true"></span>
+              <span class="unified-settings-tab-label" id="settingsTabLabel-dictionary">Dictionary &amp; AI</span>
+            </button>
+            <button type="button" class="unified-settings-tab" id="settingsTab-voice" role="tab" data-settings-tab="voice" aria-controls="settingsPanel-voice" aria-selected="false">
+              <span class="icon-slot unified-settings-tab-icon" id="settingsTabIcon-voice" aria-hidden="true"></span>
+              <span class="unified-settings-tab-label" id="settingsTabLabel-voice">Voice &amp; TTS</span>
+            </button>
+            <button type="button" class="unified-settings-tab" id="settingsTab-todo" role="tab" data-settings-tab="todo" aria-controls="settingsPanel-todo" aria-selected="false">
+              <span class="icon-slot unified-settings-tab-icon" id="settingsTabIcon-todo" aria-hidden="true"></span>
+              <span class="unified-settings-tab-label" id="settingsTabLabel-todo">To-Do &amp; Focus</span>
+            </button>
+            <button type="button" class="unified-settings-tab" id="settingsTab-system" role="tab" data-settings-tab="system" aria-controls="settingsPanel-system" aria-selected="false">
+              <span class="icon-slot unified-settings-tab-icon" id="settingsTabIcon-system" aria-hidden="true"></span>
+              <span class="unified-settings-tab-label" id="settingsTabLabel-system">Data &amp; Shortcuts</span>
+            </button>
           </div>
-        </div>
+        </aside>
 
-        <!-- Language Packs Section -->
-        <div class="dict-section">
-          <h3 class="dict-section-title" id="dictPacksHeader">Language Packs</h3>
-          <div class="dict-packs-grid">
-            <!-- Japanese Pack Card -->
-            <div class="dict-pack-card" id="dictPackCardJa">
-              <div class="dict-pack-header">
+        <div class="unified-settings-content" id="unifiedSettingsContent">
+          <!-- Tab 1: General & Appearance -->
+          <section class="unified-settings-panel is-active" id="settingsPanel-general" role="tabpanel" data-settings-panel="general" aria-labelledby="settingsTab-general" tabindex="0">
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSectionLanguageTitle">Language</h3>
+              <div class="dict-setting-card">
+                <div class="dict-toggle-row settings-row-wrap">
+                  <div class="settings-label-with-icon">
+                    <span id="langBtnIcon" class="icon-slot" aria-hidden="true"></span>
+                    <div>
+                      <div class="dict-setting-label" id="settingsLanguageLabel">Display Language</div>
+                      <div class="dict-setting-desc" id="settingsLanguageDesc">Choose the display language for Bookmark Organizer and To-Do Drawer.</div>
+                    </div>
+                  </div>
+                  <div class="settings-segmented" id="settingsLangControl" role="group" aria-label="Display Language">
+                    <button type="button" class="settings-seg-btn" id="settingsLangEnBtn" data-lang="en" aria-pressed="true">English</button>
+                    <button type="button" class="settings-seg-btn" id="settingsLangJaBtn" data-lang="ja" aria-pressed="false">日本語</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSectionAppearanceTitle">Appearance</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-toggle-row settings-row-wrap">
+                  <div>
+                    <div class="dict-setting-label" id="settingsThemeModeLabel">Theme Mode</div>
+                    <div class="dict-setting-desc" id="settingsThemeModeDesc">Choose system sync, light, dark, or automatic local day/night switching.</div>
+                  </div>
+                  <div class="settings-segmented" id="settingsThemeModeControl" role="group" aria-label="Theme Mode">
+                    <button type="button" class="settings-seg-btn" id="settingsThemeSystemBtn" data-theme-mode="system" aria-pressed="true">System</button>
+                    <button type="button" class="settings-seg-btn" id="settingsThemeLightBtn" data-theme-mode="light" aria-pressed="false">Light</button>
+                    <button type="button" class="settings-seg-btn" id="settingsThemeDarkBtn" data-theme-mode="dark" aria-pressed="false">Dark</button>
+                    <button type="button" class="settings-seg-btn" id="settingsThemeAutoBtn" data-theme-mode="auto" aria-pressed="false">Auto</button>
+                  </div>
+                </div>
+                <div class="settings-theme-status-note" id="settingsThemeAutoStatus" style="display: none;"></div>
+              </div>
+
+              <div class="dict-setting-card settings-card-stack">
+                <div class="theme-palette-header">
+                  <div class="theme-palette-title" id="settingsLightThemeTitle">Light Theme Palette</div>
+                  <div class="theme-palette-hint" id="settingsLightThemeHint">Applied whenever Light mode is active (including System &amp; Auto daytime).</div>
+                </div>
+                <div class="theme-palette-grid" id="settingsLightThemeGrid"></div>
+              </div>
+
+              <div class="dict-setting-card">
+                <div class="dict-toggle-row settings-row-wrap">
+                  <div>
+                    <div class="dict-setting-label" id="settingsGroupLayoutLabel">Group Layout</div>
+                    <div class="dict-setting-desc" id="settingsGroupLayoutDesc">Display bookmark groups as multi-column cards or full-width rows.</div>
+                  </div>
+                  <div class="settings-segmented" id="settingsGroupLayoutControl" role="group" aria-label="Group Layout">
+                    <button type="button" class="settings-seg-btn" id="settingsLayoutGridBtn" data-layout="grid" aria-pressed="true">Grid</button>
+                    <button type="button" class="settings-seg-btn" id="settingsLayoutRowsBtn" data-layout="rows" aria-pressed="false">Rows</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSectionBackgroundTitle">Background Gallery</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-toggle-row">
+                  <div>
+                    <div class="dict-setting-label" id="settingsBgEnableLabel">Enable Background Gallery</div>
+                    <div class="dict-setting-desc" id="settingsBgEnableDesc">Toggle keyless background image gallery</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingsBgEnabledToggle">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+                <div class="settings-inline-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="settingsOpenBgPickerBtn">
+                    <span class="icon-slot" id="settingsOpenBgPickerIcon" aria-hidden="true"></span>
+                    <span id="settingsOpenBgPickerText">Open Background Picker...</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 2: Dictionary & AI -->
+          <section class="unified-settings-panel" id="settingsPanel-dictionary" role="tabpanel" data-settings-panel="dictionary" aria-labelledby="settingsTab-dictionary" tabindex="0" style="display: none;">
+            <!-- Master Enable Toggle -->
+            <div class="dict-setting-card">
+              <div class="dict-toggle-row">
                 <div>
-                  <div class="dict-pack-name" id="dictPackJaTitle">Japanese ↔ English (JMdict)</div>
-                  <div class="dict-pack-source">EDRDG · CC BY-SA 4.0</div>
+                  <div class="dict-setting-label" id="dictMasterEnableLabel">Enable Offline Dictionary</div>
+                  <div class="dict-setting-desc" id="dictMasterDesc">Search definitions and linguistic knowledge completely offline with zero telemetry.</div>
                 </div>
-                <span class="dict-pack-status-badge" id="dictPackJaStatus">Not Installed</span>
-              </div>
-              <div class="dict-pack-details" id="dictPackJaDetails">Bidirectional JA→EN and EN→JA offline dictionary (219K entries).</div>
-              <div class="dict-progress-wrap" id="dictPackJaProgress" style="display: none;">
-                <div class="dict-progress-bar">
-                  <div class="dict-progress-fill" id="dictPackJaProgressFill" style="width: 0%;"></div>
-                </div>
-                <div class="dict-progress-text" id="dictPackJaProgressText">0%</div>
-              </div>
-              <div class="dict-pack-actions">
-                <button type="button" id="dictInstallJaBtn" class="btn btn-primary btn-sm">Install Pack</button>
-                <button type="button" id="dictUninstallJaBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
+                <label class="switch">
+                  <input type="checkbox" id="dictMasterToggle">
+                  <span class="slider round"></span>
+                </label>
               </div>
             </div>
 
-            <!-- English Pack Card -->
-            <div class="dict-pack-card" id="dictPackCardEn">
-              <div class="dict-pack-header">
+            <!-- Language Packs Section -->
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="dictPacksHeader">Language Packs</h3>
+              <div class="dict-packs-grid">
+                <!-- Japanese Pack Card -->
+                <div class="dict-pack-card" id="dictPackCardJa">
+                  <div class="dict-pack-header">
+                    <div>
+                      <div class="dict-pack-name" id="dictPackJaTitle">Japanese ↔ English (JMdict)</div>
+                      <div class="dict-pack-source">EDRDG · CC BY-SA 4.0</div>
+                    </div>
+                    <span class="dict-pack-status-badge" id="dictPackJaStatus">Not Installed</span>
+                  </div>
+                  <div class="dict-pack-details" id="dictPackJaDetails">Bidirectional JA→EN and EN→JA offline dictionary (219K entries).</div>
+                  <div class="dict-progress-wrap" id="dictPackJaProgress" style="display: none;">
+                    <div class="dict-progress-bar">
+                      <div class="dict-progress-fill" id="dictPackJaProgressFill" style="width: 0%;"></div>
+                    </div>
+                    <div class="dict-progress-text" id="dictPackJaProgressText">0%</div>
+                  </div>
+                  <div class="dict-pack-actions">
+                    <button type="button" id="dictInstallJaBtn" class="btn btn-primary btn-sm">Install Pack</button>
+                    <button type="button" id="dictUninstallJaBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
+                  </div>
+                </div>
+
+                <!-- English Pack Card -->
+                <div class="dict-pack-card" id="dictPackCardEn">
+                  <div class="dict-pack-header">
+                    <div>
+                      <div class="dict-pack-name" id="dictPackEnTitle">English → English (WordNet)</div>
+                      <div class="dict-pack-source">Global WordNet · CC BY 4.0</div>
+                    </div>
+                    <span class="dict-pack-status-badge" id="dictPackEnStatus">Not Installed</span>
+                  </div>
+                  <div class="dict-pack-details" id="dictPackEnDetails">English definitions, synonyms, and examples (128K entries).</div>
+                  <div class="dict-progress-wrap" id="dictPackEnProgress" style="display: none;">
+                    <div class="dict-progress-bar">
+                      <div class="dict-progress-fill" id="dictPackEnProgressFill" style="width: 0%;"></div>
+                    </div>
+                    <div class="dict-progress-text" id="dictPackEnProgressText">0%</div>
+                  </div>
+                  <div class="dict-pack-actions">
+                    <button type="button" id="dictInstallEnBtn" class="btn btn-primary btn-sm">Install Pack</button>
+                    <button type="button" id="dictUninstallEnBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Preferences Section -->
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="dictLookupPrefsHeader">Lookup Preferences</h3>
+              <div class="dict-form-row">
+                <label class="form-label" id="dictDefaultLangLabel" for="dictDefaultLangSelect">Default Source Language</label>
+                <select id="dictDefaultLangSelect" class="form-input">
+                  <option value="auto" id="dictDefaultLangAutoOpt">Auto-detect</option>
+                  <option value="ja" id="dictDefaultLangJaOpt">Japanese</option>
+                  <option value="en" id="dictDefaultLangEnOpt">English</option>
+                </select>
+              </div>
+
+              <div class="dict-toggle-row" style="margin-top: 14px;">
                 <div>
-                  <div class="dict-pack-name" id="dictPackEnTitle">English → English (WordNet)</div>
-                  <div class="dict-pack-source">Global WordNet · CC BY 4.0</div>
+                  <div class="dict-setting-label" id="dictContextMenuToggleLabel">Show "Look up in PowerLessToy" in Context Menu</div>
+                  <div class="dict-setting-desc" id="dictContextMenuDesc">Quickly look up selected text on any webpage without opening a new tab.</div>
                 </div>
-                <span class="dict-pack-status-badge" id="dictPackEnStatus">Not Installed</span>
+                <label class="switch">
+                  <input type="checkbox" id="dictContextMenuToggle">
+                  <span class="slider round"></span>
+                </label>
               </div>
-              <div class="dict-pack-details" id="dictPackEnDetails">English definitions, synonyms, and examples (128K entries).</div>
-              <div class="dict-progress-wrap" id="dictPackEnProgress" style="display: none;">
-                <div class="dict-progress-bar">
-                  <div class="dict-progress-fill" id="dictPackEnProgressFill" style="width: 0%;"></div>
+
+              <div class="dict-toggle-row" style="margin-top: 10px;">
+                <div>
+                  <div class="dict-setting-label" id="dictTooltipToggleLabel">Show floating lookup button on text selection</div>
+                  <div class="dict-setting-desc" id="dictTooltipDesc">Display a compact Lookup button when you highlight text on any webpage.</div>
                 </div>
-                <div class="dict-progress-text" id="dictPackEnProgressText">0%</div>
+                <label class="switch">
+                  <input type="checkbox" id="dictTooltipToggle">
+                  <span class="slider round"></span>
+                </label>
               </div>
-              <div class="dict-pack-actions">
-                <button type="button" id="dictInstallEnBtn" class="btn btn-primary btn-sm">Install Pack</button>
-                <button type="button" id="dictUninstallEnBtn" class="btn btn-ghost btn-sm" style="display: none; color: var(--danger);">Uninstall</button>
-              </div>
-            </div>
-          </div>
-        </div>
 
-        <!-- Preferences Section -->
-        <div class="dict-section">
-          <h3 class="dict-section-title" id="dictLookupPrefsHeader">Lookup Preferences</h3>
-          <div class="dict-form-row">
-            <label class="form-label" id="dictDefaultLangLabel" for="dictDefaultLangSelect">Default Source Language</label>
-            <select id="dictDefaultLangSelect" class="form-input">
-              <option value="auto">Auto-detect</option>
-              <option value="ja">Japanese</option>
-              <option value="en">English</option>
-            </select>
-          </div>
-
-          <div class="dict-toggle-row" style="margin-top: 14px;">
-            <div>
-              <div class="dict-setting-label" id="dictContextMenuToggleLabel">Show "Look up in PowerLessToy" in Context Menu</div>
-              <div class="dict-setting-desc" id="dictContextMenuDesc">Quickly look up selected text on any webpage without opening a new tab.</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="dictContextMenuToggle">
-              <span class="slider round"></span>
-            </label>
-          </div>
-
-          <div class="dict-toggle-row" style="margin-top: 10px;">
-            <div>
-              <div class="dict-setting-label" id="dictTooltipToggleLabel">Show floating lookup button on text selection</div>
-              <div class="dict-setting-desc" id="dictTooltipDesc">Display a compact Lookup button when you highlight text on any webpage.</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="dictTooltipToggle">
-              <span class="slider round"></span>
-            </label>
-          </div>
-
-          <div class="dict-toggle-row" style="margin-top: 10px;">
-            <div>
-              <div class="dict-setting-label" id="dictSelectionShortcutToggleLabel">Enable quick-lookup shortcut (Alt+Shift+D)</div>
-              <div class="dict-setting-desc" id="dictSelectionShortcutDesc">Press Alt+Shift+D while text is selected to open an inline dictionary popover.</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="dictSelectionShortcutToggle">
-              <span class="slider round"></span>
-            </label>
-          </div>
-        </div>
-
-        <!-- Pronunciation / Voice (TTS) Section -->
-        <div class="dict-section" id="dictTtsSection">
-          <h3 class="dict-section-title" id="dictTtsHeader">Pronunciation / Voice (TTS)</h3>
-          <div class="dict-form-row">
-            <label class="form-label" id="dictTtsEngineLabel" for="dictTtsEngineSelect">Pronunciation Engine</label>
-            <select id="dictTtsEngineSelect" class="form-input">
-              <option value="browser" id="dictTtsEngineBrowserOpt">Browser Offline Voices</option>
-              <option value="server" id="dictTtsEngineServerOpt">Local TTS Server (Kokoro / OpenAI)</option>
-            </select>
-          </div>
-
-          <div id="dictTtsBrowserFields" class="dict-tts-group">
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsBrowserVoiceEnLabel" for="dictTtsBrowserVoiceEnSelect">English Voice (Browser)</label>
-              <div class="dict-tts-row">
-                <select id="dictTtsBrowserVoiceEnSelect" class="form-input"></select>
-                <button type="button" id="dictTtsTestBrowserEnBtn" class="btn btn-secondary btn-sm">Test</button>
+              <div class="dict-toggle-row" style="margin-top: 10px;">
+                <div>
+                  <div class="dict-setting-label" id="dictSelectionShortcutToggleLabel">Enable quick-lookup shortcut (Alt+Shift+D)</div>
+                  <div class="dict-setting-desc" id="dictSelectionShortcutDesc">Press Alt+Shift+D while text is selected to open an inline dictionary popover.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="dictSelectionShortcutToggle">
+                  <span class="slider round"></span>
+                </label>
               </div>
             </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsBrowserVoiceJaLabel" for="dictTtsBrowserVoiceJaSelect">Japanese Voice (Browser)</label>
-              <div class="dict-tts-row">
-                <select id="dictTtsBrowserVoiceJaSelect" class="form-input"></select>
-                <button type="button" id="dictTtsTestBrowserJaBtn" class="btn btn-secondary btn-sm">Test</button>
-              </div>
-            </div>
-          </div>
 
-          <div id="dictTtsServerFields" class="dict-tts-group" style="display: none;">
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsServerUrlLabel" for="dictTtsServerUrlInput">TTS Server URL</label>
-              <div class="dict-tts-row">
-                <input type="url" id="dictTtsServerUrlInput" class="form-input" placeholder="http://192.168.0.200:8880" autocomplete="off">
-                <button type="button" id="dictTtsConnectBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Connect &amp; Load Voices</button>
+            <!-- BYOK AI Section -->
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="dictAiHeader">AI Context Explanation (BYOK - Bring Your Own Key)</h3>
+              <div class="dict-toggle-row">
+                <div>
+                  <div class="dict-setting-label" id="dictAiToggleLabel">Enable AI Context Explanation</div>
+                  <div class="dict-setting-desc" id="dictAiDesc">Optional on-demand AI explanations of word nuances within the surrounding sentence. API keys are stored locally and never exported.</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="dictAiToggle">
+                  <span class="slider round"></span>
+                </label>
               </div>
-              <div id="dictTtsServerHint" class="dict-setting-desc">Supports OpenAI-compatible /v1/audio/speech endpoints (e.g., Kokoro-FastAPI). Automatically falls back to Browser TTS if unreachable.</div>
-              <div id="dictTtsServerStatus" class="dict-tts-status" style="display: none;"></div>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsServerModelLabel" for="dictTtsServerModelInput">Server Model</label>
-              <input type="text" id="dictTtsServerModelInput" class="form-input" placeholder="kokoro">
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsServerVoiceEnLabel" for="dictTtsServerVoiceEnSelect">English Voice (Server)</label>
-              <div class="dict-tts-row">
-                <select id="dictTtsServerVoiceEnSelect" class="form-input"></select>
-                <button type="button" id="dictTtsTestServerEnBtn" class="btn btn-secondary btn-sm">Test</button>
-              </div>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTtsServerVoiceJaLabel" for="dictTtsServerVoiceJaSelect">Japanese Voice (Server)</label>
-              <div class="dict-tts-row">
-                <select id="dictTtsServerVoiceJaSelect" class="form-input"></select>
-                <button type="button" id="dictTtsTestServerJaBtn" class="btn btn-secondary btn-sm">Test</button>
-              </div>
-            </div>
-          </div>
 
-          <div class="dict-form-row">
-            <label class="form-label" id="dictTtsSpeedLabel" for="dictTtsSpeedSelect">Speech Speed</label>
-            <select id="dictTtsSpeedSelect" class="form-input">
-              <option value="0.8">0.8x</option>
-              <option value="0.9">0.9x</option>
-              <option value="1">1.0x</option>
-              <option value="1.1">1.1x</option>
-              <option value="1.25">1.25x</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- BYOK AI Section -->
-        <div class="dict-section">
-          <h3 class="dict-section-title" id="dictAiHeader">AI Context Explanation (BYOK - Bring Your Own Key)</h3>
-          <div class="dict-toggle-row">
-            <div>
-              <div class="dict-setting-label" id="dictAiToggleLabel">Enable AI Context Explanation</div>
-              <div class="dict-setting-desc" id="dictAiDesc">Optional on-demand AI explanations of word nuances within the surrounding sentence. API keys are stored locally and never exported.</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="dictAiToggle">
-              <span class="slider round"></span>
-            </label>
-          </div>
-
-          <div id="dictAiSettingsFields" style="display: none; margin-top: 16px; flex-direction: column; gap: 14px;">
-            <div class="dict-toggle-row">
-              <div>
-                <div class="dict-setting-label" id="dictTranslateToggleLabel">Enable Quick Translation (Tooltip &amp; Context Menu)</div>
-                <div class="dict-setting-desc" id="dictTranslateDesc">Translate selected text (up to 1500 characters) via the floating pill or right-click menu using your configured AI provider.</div>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="dictTranslateToggle">
-                <span class="slider round"></span>
-              </label>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTranslateTargetLabel" for="dictTranslateTargetSelect">Default Translation Target Language</label>
-              <select id="dictTranslateTargetSelect" class="form-input">
-                <option value="ja" id="dictTranslateTargetJaOpt">Japanese</option>
-                <option value="en" id="dictTranslateTargetEnOpt">English</option>
-                <option value="zh" id="dictTranslateTargetZhOpt">Chinese</option>
-              </select>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictAiProviderLabel" for="dictAiProviderSelect">AI Provider</label>
-              <select id="dictAiProviderSelect" class="form-input">
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">OpenAI</option>
-              </select>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictAiApiKeyLabel" for="dictAiApiKeyInput">API Key</label>
-              <div style="display: flex; gap: 8px;">
-                <input type="password" id="dictAiApiKeyInput" class="form-input" placeholder="Enter API Key (stored locally only)" autocomplete="off">
-                <button type="button" id="dictAiSaveKeyBtn" class="btn btn-secondary btn-sm">Save Key</button>
-              </div>
-              <div id="dictAiKeyStatus" style="font-size: 11px; color: var(--success); display: none; margin-top: 4px;">Key saved securely in local storage.</div>
-            </div>
-            <div class="dict-form-row">
-              <div class="dict-models-toolbar">
-                <button type="button" id="dictAiFetchModelsBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Fetch Models</button>
-                <div id="dictModelTierFilterGroup" class="dict-tier-filter-group" role="group" aria-label="Model tier filter">
-                  <button type="button" class="dict-tier-btn is-active" data-tier="all" id="dictTierAllBtn">All</button>
-                  <button type="button" class="dict-tier-btn" data-tier="free" id="dictTierFreeBtn">Free Tier</button>
-                  <button type="button" class="dict-tier-btn" data-tier="paid" id="dictTierPaidBtn">Paid / Pro</button>
+              <div id="dictAiSettingsFields" style="display: none; margin-top: 16px; flex-direction: column; gap: 14px;">
+                <div class="dict-toggle-row">
+                  <div>
+                    <div class="dict-setting-label" id="dictTranslateToggleLabel">Enable Quick Translation (Tooltip &amp; Context Menu)</div>
+                    <div class="dict-setting-desc" id="dictTranslateDesc">Translate selected text (up to 1500 characters) via the floating pill or right-click menu using your configured AI provider.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="dictTranslateToggle">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTranslateTargetLabel" for="dictTranslateTargetSelect">Default Translation Target Language</label>
+                  <select id="dictTranslateTargetSelect" class="form-input">
+                    <option value="ja" id="dictTranslateTargetJaOpt">Japanese</option>
+                    <option value="en" id="dictTranslateTargetEnOpt">English</option>
+                    <option value="zh" id="dictTranslateTargetZhOpt">Chinese</option>
+                  </select>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictAiProviderLabel" for="dictAiProviderSelect">AI Provider</label>
+                  <select id="dictAiProviderSelect" class="form-input">
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI</option>
+                  </select>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictAiApiKeyLabel" for="dictAiApiKeyInput">API Key</label>
+                  <div style="display: flex; gap: 8px;">
+                    <input type="password" id="dictAiApiKeyInput" class="form-input" placeholder="Enter API Key (stored locally only)" autocomplete="off">
+                    <button type="button" id="dictAiSaveKeyBtn" class="btn btn-secondary btn-sm">Save Key</button>
+                  </div>
+                  <div id="dictAiKeyStatus" style="font-size: 11px; color: var(--success); display: none; margin-top: 4px;">Key saved securely in local storage.</div>
+                </div>
+                <div class="dict-form-row">
+                  <div class="dict-models-toolbar">
+                    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                      <button type="button" id="dictAiFetchModelsBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Fetch Models</button>
+                      <button type="button" id="dictAiVerifyModelsBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Verify Working</button>
+                    </div>
+                    <div id="dictModelTierFilterGroup" class="dict-tier-filter-group" role="group" aria-label="Model tier filter">
+                      <button type="button" class="dict-tier-btn is-active" data-tier="all" id="dictTierAllBtn">All</button>
+                      <button type="button" class="dict-tier-btn" data-tier="free" id="dictTierFreeBtn">Free Tier</button>
+                      <button type="button" class="dict-tier-btn" data-tier="paid" id="dictTierPaidBtn">Paid / Pro</button>
+                    </div>
+                  </div>
+                  <div id="dictAiModelsStatus" style="font-size: 11px; display: none; margin-top: 2px;"></div>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictAiModelLabel" for="dictAiModelInput">Dictionary Explanation Model</label>
+                  <input type="text" id="dictAiModelInput" class="form-input" placeholder="gemini-2.5-flash / gpt-4o-mini">
+                  <select id="dictAiModelSelect" class="form-input" style="display: none;"></select>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTranslateModelLabel" for="dictTranslateModelInput">Translation Model</label>
+                  <input type="text" id="dictTranslateModelInput" class="form-input" placeholder="gemini-2.5-flash-lite / gpt-4o-mini">
+                  <select id="dictTranslateModelSelect" class="form-input" style="display: none;"></select>
+                </div>
+                <div style="display: flex; gap: 10px; margin-top: 6px;">
+                  <button type="button" id="dictClearAiCacheBtn" class="btn btn-ghost btn-sm">Clear AI Cache</button>
+                  <button type="button" id="dictClearHistoryBtn" class="btn btn-ghost btn-sm">Clear Lookup History</button>
                 </div>
               </div>
-              <div id="dictAiModelsStatus" style="font-size: 11px; display: none; margin-top: 2px;"></div>
             </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictAiModelLabel" for="dictAiModelInput">Dictionary Explanation Model</label>
-              <input type="text" id="dictAiModelInput" class="form-input" placeholder="gemini-2.5-flash / gpt-4o-mini">
-              <select id="dictAiModelSelect" class="form-input" style="display: none;"></select>
-            </div>
-            <div class="dict-form-row">
-              <label class="form-label" id="dictTranslateModelLabel" for="dictTranslateModelInput">Translation Model</label>
-              <input type="text" id="dictTranslateModelInput" class="form-input" placeholder="gemini-2.5-flash-lite / gpt-4o-mini">
-              <select id="dictTranslateModelSelect" class="form-input" style="display: none;"></select>
-            </div>
-            <div style="display: flex; gap: 10px; margin-top: 6px;">
-              <button type="button" id="dictClearAiCacheBtn" class="btn btn-ghost btn-sm">Clear AI Cache</button>
-              <button type="button" id="dictClearHistoryBtn" class="btn btn-ghost btn-sm">Clear Lookup History</button>
-            </div>
-          </div>
-        </div>
 
-        <!-- Sources & Licenses Section -->
-        <div class="dict-section">
-          <h3 class="dict-section-title" id="dictSourcesLicensesHeader">Sources & Licenses</h3>
-          <p class="dict-license-text" id="dictSourcesLicensesText">
-            JMdict is property of the Electronic Dictionary Research and Development Group (EDRDG), licensed under CC BY-SA 4.0. Open English WordNet is distributed by the Global WordNet Association under CC BY 4.0.
-          </p>
-          <div style="font-size: 11px; opacity: 0.65; margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap;">
-            <span>Version 0.7.0</span>
-            <span>Dictionary DB v2</span>
-            <span>Dictionary Manifest v2.0.0</span>
-          </div>
+            <!-- Sources & Licenses Section -->
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="dictSourcesLicensesHeader">Sources &amp; Licenses</h3>
+              <p class="dict-license-text" id="dictSourcesLicensesText">
+                JMdict is property of the Electronic Dictionary Research and Development Group (EDRDG), licensed under CC BY-SA 4.0. Open English WordNet is distributed by the Global WordNet Association under CC BY 4.0.
+              </p>
+            </div>
+          </section>
+
+          <!-- Tab 3: Voice & TTS -->
+          <section class="unified-settings-panel" id="settingsPanel-voice" role="tabpanel" data-settings-panel="voice" aria-labelledby="settingsTab-voice" tabindex="0" style="display: none;">
+            <div class="dict-section" id="dictTtsSection">
+              <h3 class="dict-section-title" id="dictTtsHeader">Pronunciation / Voice (TTS)</h3>
+              <div class="dict-form-row">
+                <label class="form-label" id="dictTtsEngineLabel" for="dictTtsEngineSelect">Pronunciation Engine</label>
+                <select id="dictTtsEngineSelect" class="form-input">
+                  <option value="browser" id="dictTtsEngineBrowserOpt">Browser Offline Voices</option>
+                  <option value="server" id="dictTtsEngineServerOpt">Local TTS Server (Kokoro / OpenAI)</option>
+                </select>
+              </div>
+
+              <div id="dictTtsBrowserFields" class="dict-tts-group">
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsBrowserVoiceEnLabel" for="dictTtsBrowserVoiceEnSelect">English Voice (Browser)</label>
+                  <div class="dict-tts-row">
+                    <select id="dictTtsBrowserVoiceEnSelect" class="form-input"></select>
+                    <button type="button" id="dictTtsTestBrowserEnBtn" class="btn btn-secondary btn-sm">Test</button>
+                  </div>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsBrowserVoiceJaLabel" for="dictTtsBrowserVoiceJaSelect">Japanese Voice (Browser)</label>
+                  <div class="dict-tts-row">
+                    <select id="dictTtsBrowserVoiceJaSelect" class="form-input"></select>
+                    <button type="button" id="dictTtsTestBrowserJaBtn" class="btn btn-secondary btn-sm">Test</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="dictTtsServerFields" class="dict-tts-group" style="display: none;">
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsServerUrlLabel" for="dictTtsServerUrlInput">TTS Server URL</label>
+                  <div class="dict-tts-row">
+                    <input type="url" id="dictTtsServerUrlInput" class="form-input" placeholder="http://192.168.0.200:8880" autocomplete="off">
+                    <button type="button" id="dictTtsConnectBtn" class="btn btn-secondary btn-sm" style="white-space: nowrap;">Connect &amp; Load Voices</button>
+                  </div>
+                  <div id="dictTtsServerHint" class="dict-setting-desc">Supports OpenAI-compatible /v1/audio/speech endpoints (e.g., Kokoro-FastAPI). Automatically falls back to Browser TTS if unreachable.</div>
+                  <div id="dictTtsServerStatus" class="dict-tts-status" style="display: none;"></div>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsServerModelLabel" for="dictTtsServerModelInput">Server Model</label>
+                  <input type="text" id="dictTtsServerModelInput" class="form-input" placeholder="kokoro">
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsServerVoiceEnLabel" for="dictTtsServerVoiceEnSelect">English Voice (Server)</label>
+                  <div class="dict-tts-row">
+                    <select id="dictTtsServerVoiceEnSelect" class="form-input"></select>
+                    <button type="button" id="dictTtsTestServerEnBtn" class="btn btn-secondary btn-sm">Test</button>
+                  </div>
+                </div>
+                <div class="dict-form-row">
+                  <label class="form-label" id="dictTtsServerVoiceJaLabel" for="dictTtsServerVoiceJaSelect">Japanese Voice (Server)</label>
+                  <div class="dict-tts-row">
+                    <select id="dictTtsServerVoiceJaSelect" class="form-input"></select>
+                    <button type="button" id="dictTtsTestServerJaBtn" class="btn btn-secondary btn-sm">Test</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dict-form-row">
+                <label class="form-label" id="dictTtsSpeedLabel" for="dictTtsSpeedSelect">Speech Speed</label>
+                <select id="dictTtsSpeedSelect" class="form-input">
+                  <option value="0.8">0.8x</option>
+                  <option value="0.9">0.9x</option>
+                  <option value="1">1.0x</option>
+                  <option value="1.1">1.1x</option>
+                  <option value="1.25">1.25x</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 4: To-Do & Focus -->
+          <section class="unified-settings-panel" id="settingsPanel-todo" role="tabpanel" data-settings-panel="todo" aria-labelledby="settingsTab-todo" tabindex="0" style="display: none;">
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsTodoBehaviorHeader">Drawer Behavior</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-toggle-row">
+                  <div>
+                    <div class="dict-setting-label" id="settingsTodoHoverOpenLabel">Hover handle to open</div>
+                    <div class="dict-setting-desc" id="settingsTodoHoverOpenDesc">Automatically open the floating To-Do drawer when hovering the edge handle.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingsTodoHoverOpenToggle">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+
+                <div class="settings-divider"></div>
+
+                <div class="dict-toggle-row settings-row-wrap">
+                  <div>
+                    <div class="dict-setting-label" id="settingsTodoEdgeLabel">Dock Edge</div>
+                    <div class="dict-setting-desc" id="settingsTodoEdgeDesc">Choose which screen edge the floating To-Do handle attaches to.</div>
+                  </div>
+                  <div class="settings-segmented" id="settingsTodoEdgeControl" role="group" aria-label="Dock Edge">
+                    <button type="button" class="settings-seg-btn" id="settingsTodoEdgeTopBtn" data-todo-edge="top" aria-pressed="false">Top</button>
+                    <button type="button" class="settings-seg-btn" id="settingsTodoEdgeBottomBtn" data-todo-edge="bottom" aria-pressed="false">Bottom</button>
+                    <button type="button" class="settings-seg-btn" id="settingsTodoEdgeLeftBtn" data-todo-edge="left" aria-pressed="false">Left</button>
+                    <button type="button" class="settings-seg-btn" id="settingsTodoEdgeRightBtn" data-todo-edge="right" aria-pressed="true">Right</button>
+                  </div>
+                </div>
+
+                <div class="settings-divider"></div>
+
+                <div class="dict-toggle-row">
+                  <div>
+                    <div class="dict-setting-label" id="settingsTodoPinnedLabel">Pin drawer open</div>
+                    <div class="dict-setting-desc" id="settingsTodoPinnedDesc">Keep the To-Do drawer pinned open across tabs.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingsTodoPinnedToggle">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsTodoFocusHeader">Focus Timer</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-toggle-row">
+                  <div>
+                    <div class="dict-setting-label" id="settingsTodoSoundLabel">Focus timer sound</div>
+                    <div class="dict-setting-desc" id="settingsTodoSoundDesc">Play a gentle chime when a focus session finishes.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingsTodoSoundToggle">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+
+                <div class="settings-divider"></div>
+
+                <div class="dict-toggle-row settings-row-wrap">
+                  <div>
+                    <div class="dict-setting-label" id="settingsTodoDurationLabel">Default Focus Duration</div>
+                    <div class="dict-setting-desc" id="settingsTodoDurationDesc">Default session length for new focus timers.</div>
+                  </div>
+                  <div class="settings-segmented" id="settingsTodoDurationControl" role="group" aria-label="Default Focus Duration">
+                    <button type="button" class="settings-seg-btn" id="settingsTodoDuration15Btn" data-todo-duration="15" aria-pressed="false">15m</button>
+                    <button type="button" class="settings-seg-btn" id="settingsTodoDuration25Btn" data-todo-duration="25" aria-pressed="true">25m</button>
+                    <button type="button" class="settings-seg-btn" id="settingsTodoDuration45Btn" data-todo-duration="45" aria-pressed="false">45m</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsTodoHiddenSitesHeader">Hidden Websites</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-setting-desc" id="settingsTodoHiddenSitesDesc" style="margin-top: 0;">The floating To-Do handle is hidden on these domains.</div>
+                <div class="settings-hidden-hosts-list" id="settingsTodoDisabledHostsList"></div>
+                <div class="settings-inline-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="settingsOpenTodoDrawerBtn">
+                    <span class="icon-slot" id="settingsOpenTodoDrawerIcon" aria-hidden="true"></span>
+                    <span id="settingsOpenTodoDrawerText">Open To-Do Drawer</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 5: Data, Shortcuts & About -->
+          <section class="unified-settings-panel" id="settingsPanel-system" role="tabpanel" data-settings-panel="system" aria-labelledby="settingsTab-system" tabindex="0" style="display: none;">
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSystemDataHeader">Bookmark Data</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-setting-desc" id="settingsSystemDataDesc" style="margin-top: 0;">Import bookmarks from JSON backups or browser HTML files, or export a selective backup.</div>
+                <div class="settings-inline-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="settingsImportBtn">
+                    <span class="icon-slot" id="settingsImportBtnIcon" aria-hidden="true"></span>
+                    <span id="settingsImportBtnText">Import Bookmarks</span>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="settingsExportBtn">
+                    <span class="icon-slot" id="settingsExportBtnIcon" aria-hidden="true"></span>
+                    <span id="settingsExportBtnText">Export Bookmarks</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSystemShortcutsHeader">Keyboard Shortcuts</h3>
+              <div class="dict-setting-card settings-card-stack">
+                <div class="dict-setting-desc" id="settingsSystemShortcutsDesc" style="margin-top: 0;">Quickly search bookmarks, capture tabs, look up words, or open your To-Do drawer.</div>
+                <div class="settings-shortcut-status" id="settingsShortcutStatusText"></div>
+                <div class="settings-shortcuts-list" id="settingsShortcutsList">
+                  <div class="settings-shortcut-row">
+                    <span class="settings-shortcut-desc" id="settingsShortcutSearchLabel">Open Bookmark Search</span>
+                    <span class="settings-kbd-group"><kbd class="settings-kbd">Ctrl/Cmd+K</kbd><span class="settings-kbd-sep">/</span><kbd class="settings-kbd">/</kbd></span>
+                  </div>
+                  <div class="settings-shortcut-row">
+                    <span class="settings-shortcut-desc" id="settingsShortcutPaletteLabel">Global Command Palette &amp; Quick Capture</span>
+                    <span class="settings-kbd-group"><kbd class="settings-kbd">Ctrl/Cmd+Shift+K</kbd></span>
+                  </div>
+                  <div class="settings-shortcut-row">
+                    <span class="settings-shortcut-desc" id="settingsShortcutDictLabel">Inline Dictionary Lookup (with text selected)</span>
+                    <span class="settings-kbd-group"><kbd class="settings-kbd">Alt+Shift+D</kbd></span>
+                  </div>
+                  <div class="settings-shortcut-row">
+                    <span class="settings-shortcut-desc" id="settingsShortcutTodoLabel">Toggle To-Do Drawer</span>
+                    <span class="settings-kbd-group"><kbd class="settings-kbd">Alt+Shift+T</kbd></span>
+                  </div>
+                  <div class="settings-shortcut-row">
+                    <span class="settings-shortcut-desc" id="settingsShortcutEnvLabel">Cycle Environment Filter</span>
+                    <span class="settings-kbd-group"><kbd class="settings-kbd">E</kbd></span>
+                  </div>
+                </div>
+                <div class="settings-inline-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="settingsConfigureShortcutsBtn">Configure Shortcuts</button>
+                </div>
+                <div class="settings-firefox-hint" id="settingsShortcutFirefoxHint" style="display: none;"></div>
+              </div>
+            </div>
+
+            <div class="dict-section">
+              <h3 class="dict-section-title" id="settingsSystemAboutHeader">About</h3>
+              <div class="dict-setting-card settings-about-card">
+                <div class="settings-about-title" id="settingsAboutAppName">PowerLessToy Bookmark Organizer</div>
+                <div class="settings-about-grid">
+                  <div class="settings-about-item">
+                    <span class="settings-about-key" id="settingsAboutVersionLabel">Version</span>
+                    <span class="settings-about-val" id="settingsAboutVersionVal">0.8.0</span>
+                  </div>
+                  <div class="settings-about-item">
+                    <span class="settings-about-key" id="settingsAboutBuildLabel">Build</span>
+                    <span class="settings-about-val" id="settingsAboutBuildVal">v0.8.0</span>
+                  </div>
+                  <div class="settings-about-item">
+                    <span class="settings-about-key" id="settingsAboutDictDbLabel">Dictionary DB</span>
+                    <span class="settings-about-val">v2</span>
+                  </div>
+                  <div class="settings-about-item">
+                    <span class="settings-about-key" id="settingsAboutDictManifestLabel">Dictionary Manifest</span>
+                    <span class="settings-about-val">v2.0.0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 
-      <div class="modal-footer">
-        <button id="dictModalDoneBtn" class="btn btn-primary" type="button">Done</button>
+      <div class="modal-footer unified-settings-footer">
+        <button id="unifiedSettingsDoneBtn" class="btn btn-primary" type="button">Done</button>
       </div>
     </div>
   </div>

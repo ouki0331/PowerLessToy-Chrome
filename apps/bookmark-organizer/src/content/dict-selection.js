@@ -99,6 +99,8 @@
       tierAll: "All",
       tierFreeBadge: "Free",
       tierPaidBadge: "Paid",
+      noQuotaTag: "No quota",
+      autoSwitched: (m) => `Auto: ${m}`,
       tierToggleTitle: "Toggle Free Tier / All models"
     },
     ja: {
@@ -135,9 +137,54 @@
       tierAll: "すべて",
       tierFreeBadge: "無料",
       tierPaidBadge: "有料",
+      noQuotaTag: "クォータなし",
+      autoSwitched: (m) => `自動切替: ${m}`,
       tierToggleTitle: "無料枠 / すべてを切り替え"
     }
   };
+
+  function getQuotaRank(model) {
+    if (model?.quotaStatus === "verified") return 0;
+    if (model?.quotaStatus === "unavailable") return 2;
+    return 1;
+  }
+
+  function populateInlineModelSelect(selectEl, tierMode, activeModelId, labels) {
+    if (!selectEl) return;
+    selectEl.replaceChildren();
+    const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
+    let filtered = tierMode === "free"
+      ? available.filter((m) => m && m.tier === "free")
+      : available.filter(Boolean);
+    if (tierMode === "free") {
+      const nonUnavailable = filtered.filter((m) => m.quotaStatus !== "unavailable");
+      if (nonUnavailable.length > 0) {
+        filtered = nonUnavailable;
+      }
+    }
+    filtered = [...filtered].sort((a, b) => getQuotaRank(a) - getQuotaRank(b));
+
+    let hasActive = false;
+    for (const m of filtered) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
+      const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
+      const prefix = m.quotaStatus === "verified" ? "✓ " : "";
+      const suffix = m.quotaStatus === "unavailable" ? ` — ✗ ${labels.noQuotaTag}` : "";
+      opt.textContent = `${prefix}[${badge}] ${label}${suffix}`;
+      if (m.id === activeModelId) hasActive = true;
+      selectEl.appendChild(opt);
+    }
+
+    if (!hasActive && activeModelId) {
+      const currentOpt = document.createElement("option");
+      currentOpt.value = activeModelId;
+      currentOpt.textContent = activeModelId;
+      selectEl.insertBefore(currentOpt, selectEl.firstChild);
+    }
+    selectEl.value = activeModelId;
+  }
 
   function resolveFallbackLang() {
     try {
@@ -556,6 +603,7 @@
       color: var(--pt-accent);
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 5px;
     }
     .pt-dict-status {
@@ -1636,30 +1684,7 @@
         }
 
         function populateExplainModelSelect() {
-          explainModelSelect.replaceChildren();
-          const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
-          const filtered = explainTierMode === "free"
-            ? available.filter((m) => m && m.tier === "free")
-            : available;
-
-          let hasActive = false;
-          for (const m of filtered) {
-            const opt = document.createElement("option");
-            opt.value = m.id;
-            const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
-            const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
-            opt.textContent = `[${badge}] ${label}`;
-            if (m.id === activeExplainModel) hasActive = true;
-            explainModelSelect.appendChild(opt);
-          }
-
-          if (!hasActive && activeExplainModel) {
-            const currentOpt = document.createElement("option");
-            currentOpt.value = activeExplainModel;
-            currentOpt.textContent = activeExplainModel;
-            explainModelSelect.insertBefore(currentOpt, explainModelSelect.firstChild);
-          }
-          explainModelSelect.value = activeExplainModel;
+          populateInlineModelSelect(explainModelSelect, explainTierMode, activeExplainModel, labels);
         }
 
         syncExplainTierUI();
@@ -1708,6 +1733,10 @@
             if (!shell.card.isConnected) return;
 
             if (aiResp?.success && aiResp.result?.text) {
+              if (aiResp.result.model && aiResp.result.model !== activeExplainModel) {
+                activeExplainModel = aiResp.result.model;
+                populateExplainModelSelect();
+              }
               aiResultBox.replaceChildren();
 
               const titleDiv = document.createElement("div");
@@ -1717,6 +1746,12 @@
               const metaParts = [aiResp.result.provider, aiResp.result.model].filter(Boolean);
               titleSpan.textContent = `${labels.aiTitle} (${metaParts.join(" · ")})`;
               titleDiv.appendChild(titleSpan);
+              if (aiResp.result.autoSwitchedFrom) {
+                const autoBadge = document.createElement("span");
+                autoBadge.className = "pt-dict-cached-badge";
+                autoBadge.textContent = labels.autoSwitched(aiResp.result.model || activeExplainModel);
+                titleDiv.appendChild(autoBadge);
+              }
               aiResultBox.appendChild(titleDiv);
 
               const contentDiv = document.createElement("div");
@@ -1861,30 +1896,7 @@
     }
 
     function populateModelSelect() {
-      modelSelect.replaceChildren();
-      const available = cachedModelsProvider === currentSettings.aiProvider ? cachedAiModels : [];
-      const filtered = localTierMode === "free"
-        ? available.filter((m) => m && m.tier === "free")
-        : available;
-
-      let hasActive = false;
-      for (const m of filtered) {
-        const opt = document.createElement("option");
-        opt.value = m.id;
-        const badge = m.tier === "free" ? labels.tierFreeBadge : labels.tierPaidBadge;
-        const label = m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id;
-        opt.textContent = `[${badge}] ${label}`;
-        if (m.id === activeModel) hasActive = true;
-        modelSelect.appendChild(opt);
-      }
-
-      if (!hasActive && activeModel) {
-        const currentOpt = document.createElement("option");
-        currentOpt.value = activeModel;
-        currentOpt.textContent = activeModel;
-        modelSelect.insertBefore(currentOpt, modelSelect.firstChild);
-      }
-      modelSelect.value = activeModel;
+      populateInlineModelSelect(modelSelect, localTierMode, activeModel, labels);
     }
 
     syncTierToggleUI();
@@ -1975,6 +1987,10 @@
         return;
       }
 
+      if (resp.result.model && resp.result.model !== activeModel) {
+        activeModel = resp.result.model;
+        populateModelSelect();
+      }
       currentTranslatedText = resp.result.text;
       shell.body.replaceChildren();
 
@@ -1996,11 +2012,24 @@
       metaSpan.textContent = metaParts.join(" · ");
       footerDiv.appendChild(metaSpan);
 
-      if (resp.result.cached) {
-        const cachedBadge = document.createElement("span");
-        cachedBadge.className = "pt-dict-cached-badge";
-        cachedBadge.textContent = labels.cached;
-        footerDiv.appendChild(cachedBadge);
+      if (resp.result.autoSwitchedFrom || resp.result.cached) {
+        const badgesWrap = document.createElement("span");
+        badgesWrap.style.display = "inline-flex";
+        badgesWrap.style.alignItems = "center";
+        badgesWrap.style.gap = "4px";
+        if (resp.result.autoSwitchedFrom) {
+          const autoBadge = document.createElement("span");
+          autoBadge.className = "pt-dict-cached-badge";
+          autoBadge.textContent = labels.autoSwitched(resp.result.model || activeModel);
+          badgesWrap.appendChild(autoBadge);
+        }
+        if (resp.result.cached) {
+          const cachedBadge = document.createElement("span");
+          cachedBadge.className = "pt-dict-cached-badge";
+          cachedBadge.textContent = labels.cached;
+          badgesWrap.appendChild(cachedBadge);
+        }
+        footerDiv.appendChild(badgesWrap);
       }
 
       shell.body.appendChild(footerDiv);
