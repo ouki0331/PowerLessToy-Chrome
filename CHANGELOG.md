@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.1] - 2026-12-17
+
+### Added
+- **Unlock Copy & Selection Command**:
+  - Added an on-demand **Unlock Copy & Selection** toggle command in `Ctrl+Shift+K` / `Cmd+Shift+K` (`unlock` / `copy`) that injects into the active page's `MAIN` world via existing `scripting` + `activeTab` permissions (zero new permissions) to bypass `user-select: none`, `copy`, `selectstart`, and `contextmenu` restrictions on the current page.
+
+### Fixed
+- **Shadow DOM Keyboard Leakage on Hotkey-Heavy Sites (GitHub, YouTube, Gmail, Jira)**:
+  - Stopped `keydown`, `keyup`, and `keypress` propagation at the Shadow DOM boundaries in both `src/content/overlay.js` and `src/content/todo-drawer.js`, preventing host pages from stealing focus (such as GitHub's `s` / `/` search shortcuts) while typing inside the Spotlight overlay or To-Do drawer.
+
+---
+
 ## [0.8.0] - 2026-12-16
 
 ### Added

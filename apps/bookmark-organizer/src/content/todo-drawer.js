@@ -3048,12 +3048,13 @@
 
     shadowRoot.appendChild(drawerEl);
 
-    // Escape closes settings popover, inline edit, or drawer
+    // Stop all key events from leaking out of Shadow DOM to host-page hotkey listeners
+    // (e.g. GitHub's `s`/`/` search shortcuts, YouTube, Gmail), and handle Escape.
     drawerEl.addEventListener("keydown", (e) => {
+      e.stopPropagation();
       if (e.key === "Escape") {
         if (state.settingsPopoverOpen) {
           e.preventDefault();
-          e.stopPropagation();
           state.settingsPopoverOpen = false;
           renderHeader();
           renderSettingsPopover();
@@ -3063,9 +3064,16 @@
           return;
         }
         e.preventDefault();
-        e.stopPropagation();
         closeDrawer();
       }
+    });
+
+    drawerEl.addEventListener("keyup", (e) => {
+      e.stopPropagation();
+    });
+
+    drawerEl.addEventListener("keypress", (e) => {
+      e.stopPropagation();
     });
   }
 

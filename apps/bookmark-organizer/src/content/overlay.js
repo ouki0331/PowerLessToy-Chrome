@@ -240,7 +240,12 @@
       focusStartTitle: (min, text) =>
         text ? `Start Focus Timer (${min}m): "${text}"` : `Start Focus Timer (${min}m)`,
       focusStartDesc: "Press Enter to start Focus countdown · Syncs across tabs",
-      focusStartedToast: (min) => `Focus timer started (${min}m)`
+      focusStartedToast: (min) => `Focus timer started (${min}m)`,
+      cmdUnlockCopyTitle: "Unlock Copy & Selection",
+      cmdUnlockCopyDesc: "Bypass copy, text-selection, and right-click restrictions on this page",
+      unlockCopyEnabledToast: "Copy & selection unlocked on this page",
+      unlockCopyDisabledToast: "Unlock Copy disabled on this page",
+      unlockCopyFailedToast: "Cannot unlock copy on this page"
     },
     ja: {
       placeholderAll: "コマンドまたはブックマークを検索...",
@@ -303,7 +308,12 @@
       focusStartTitle: (min, text) =>
         text ? `フォーカス開始 (${min}分): 「${text}」` : `フォーカス開始 (${min}分)`,
       focusStartDesc: "Enter でフォーカスタイマーを開始 · 全タブに同期",
-      focusStartedToast: (min) => `フォーカスタイマーを開始しました (${min}分)`
+      focusStartedToast: (min) => `フォーカスタイマーを開始しました (${min}分)`,
+      cmdUnlockCopyTitle: "コピー・選択制限を解除",
+      cmdUnlockCopyDesc: "このページのコピー禁止・文字選択禁止・右クリック禁止を解除 (トグル)",
+      unlockCopyEnabledToast: "このページのコピー・選択制限を解除しました",
+      unlockCopyDisabledToast: "コピー制限解除をオフにしました",
+      unlockCopyFailedToast: "このページではコピー制限を解除できません"
     }
   };
 
@@ -1336,6 +1346,26 @@
     } catch {}
   }
 
+  async function toggleUnlockCopyFromOverlay() {
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "UNLOCK_PAGE_COPY" });
+      const t = getI18n();
+      if (resp?.success) {
+        els.toastText.textContent = resp.unlocked
+          ? t.unlockCopyEnabledToast
+          : t.unlockCopyDisabledToast;
+      } else {
+        els.toastText.textContent = t.unlockCopyFailedToast;
+      }
+      els.toast.style.display = "flex";
+      setTimeout(() => {
+        closeOverlay();
+      }, 520);
+    } catch {
+      closeOverlay();
+    }
+  }
+
   /**
    * Search / Stream Data Assembly
    */
@@ -1359,6 +1389,14 @@
         desc: t.cmdTodoDesc,
         icon: ICONS.checkCircle,
         action: () => openTodoDrawerFromOverlay()
+      },
+      {
+        type: "command",
+        id: "unlockCopy",
+        title: t.cmdUnlockCopyTitle,
+        desc: t.cmdUnlockCopyDesc,
+        icon: ICONS.unlock,
+        action: () => toggleUnlockCopyFromOverlay()
       },
       {
         type: "command",
@@ -2411,8 +2449,13 @@
 
   /**
    * Keyboard Shortcuts & Event Handling
+   * Stop propagation of all key events inside the Shadow DOM overlay so host pages
+   * (e.g. GitHub's `s`/`/` search hotkeys, YouTube, Gmail) never steal focus when
+   * Shadow DOM retargets event.target to the host <div>.
    */
   container.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+
     const isShortcut =
       ((e.ctrlKey && !isMac) || (e.metaKey && isMac)) &&
       e.shiftKey &&
@@ -2420,14 +2463,12 @@
 
     if (isShortcut) {
       e.preventDefault();
-      e.stopPropagation();
       toggleScope();
       return;
     }
 
     if (e.key === "Escape") {
       e.preventDefault();
-      e.stopPropagation();
       if (els.captureView.style.display === "flex") {
         els.captureView.style.display = "none";
         els.searchView.style.display = "flex";
@@ -2457,6 +2498,14 @@
         executeSelectedItem({ inBackground });
       }
     }
+  });
+
+  container.addEventListener("keyup", (e) => {
+    e.stopPropagation();
+  });
+
+  container.addEventListener("keypress", (e) => {
+    e.stopPropagation();
   });
 
   /**

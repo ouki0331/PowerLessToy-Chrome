@@ -686,6 +686,97 @@ export async function triggerTodoDrawerOnTab(targetTab = null, messageType = TOD
   }
 }
 
+/**
+ * Injected into the page's MAIN world to toggle copy/selection/context-menu unlocking.
+ * Must remain completely self-contained (serialized by chrome.scripting.executeScript).
+ */
+export function unlockPageCopyInMainWorld() {
+  const STATE_KEY = "__POWERLESS_TOY_UNLOCK_COPY__";
+  const STYLE_ID = "powerless-toy-unlock-copy-style";
+  const BLOCKED_EVENTS = ["copy", "cut", "selectstart", "contextmenu", "dragstart"];
+  const INLINE_HANDLERS = ["oncopy", "oncut", "onselectstart", "oncontextmenu", "ondragstart"];
+
+  const existing = window[STATE_KEY];
+  if (existing && typeof existing.disable === "function") {
+    existing.disable();
+    return { unlocked: false };
+  }
+
+  const styleEl = document.createElement("style");
+  styleEl.id = STYLE_ID;
+  styleEl.textContent =
+    "*, *::before, *::after { user-select: text !important; -webkit-user-select: text !important; }";
+  (document.head || document.documentElement).appendChild(styleEl);
+
+  const allowEvent = (e) => {
+    e.stopPropagation();
+  };
+
+  for (const evtName of BLOCKED_EVENTS) {
+    window.addEventListener(evtName, allowEvent, true);
+    document.addEventListener(evtName, allowEvent, true);
+  }
+
+  const targets = [window, document, document.documentElement, document.body].filter(Boolean);
+  for (const target of targets) {
+    for (const prop of INLINE_HANDLERS) {
+      try {
+        if (target[prop] != null) target[prop] = null;
+      } catch {}
+    }
+  }
+
+  window[STATE_KEY] = {
+    disable() {
+      for (const evtName of BLOCKED_EVENTS) {
+        window.removeEventListener(evtName, allowEvent, true);
+        document.removeEventListener(evtName, allowEvent, true);
+      }
+      const el = document.getElementById(STYLE_ID);
+      if (el) el.remove();
+      delete window[STATE_KEY];
+    }
+  };
+
+  return { unlocked: true };
+}
+
+export async function toggleUnlockCopyOnTab(tabId = null) {
+  if (typeof chrome === "undefined" || !chrome.scripting?.executeScript) {
+    return { success: false, error: "Scripting API unavailable" };
+  }
+  let targetTabId = tabId;
+  let targetUrl = "";
+  if (typeof targetTabId !== "number" || targetTabId < 0) {
+    const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true }).catch(() => []);
+    const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+    if (!activeTab || typeof activeTab.id !== "number") {
+      return { success: false, error: "No active tab" };
+    }
+    targetTabId = activeTab.id;
+    targetUrl = activeTab.url || "";
+  } else if (typeof chrome.tabs?.get === "function") {
+    const tab = await chrome.tabs.get(targetTabId).catch(() => null);
+    targetUrl = tab?.url || "";
+  }
+
+  if (targetUrl && isRestrictedUrl(targetUrl)) {
+    return { success: false, error: "Cannot unlock copy on restricted browser pages" };
+  }
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: targetTabId },
+      world: "MAIN",
+      func: unlockPageCopyInMainWorld
+    });
+    const res = results?.[0]?.result;
+    return { success: true, unlocked: Boolean(res?.unlocked) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
 export async function handleToggleTodoDrawerCommand() {
   return await triggerTodoDrawerOnTab(null, TODO_MESSAGE_TYPES.TOGGLE_DRAWER);
 }
@@ -822,6 +913,14 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       (async () => {
         const status = await getShortcutBindingStatus();
         sendResponse(status);
+      })();
+      return true;
+    }
+
+    if (message.type === "UNLOCK_PAGE_COPY") {
+      (async () => {
+        const res = await toggleUnlockCopyOnTab(sender?.tab?.id ?? null);
+        sendResponse(res);
       })();
       return true;
     }
