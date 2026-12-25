@@ -36,7 +36,13 @@ import {
   recordLinkClick,
   getLinkMetricsMap,
   rawRead,
-  rawWrite
+  rawWrite,
+  TEMP_STASH_CATEGORY_ID,
+  TEMP_STASH_GROUP_ID,
+  ensureTempStashCategoryAndGroup,
+  isLinkExpired,
+  getLinkRemainingDays,
+  cleanExpiredTempLinks
 } from "./storage.js";
 
 import {
@@ -69,6 +75,8 @@ import {
   getResolvedTheme,
   getLightTheme,
   setLightTheme,
+  getDarkTheme,
+  setDarkTheme,
   getAutoInfo,
   onThemeChange
 } from "./theme.js";
@@ -177,6 +185,9 @@ const elements = {
   get catAdminButtons() { return el("catAdminButtons"); },
   get renameCatBtn() { return el("renameCatBtn"); },
   get deleteCatBtn() { return el("deleteCatBtn"); },
+  get cleanExpiredBtn() { return el("cleanExpiredBtn"); },
+  get cleanExpiredBtnText() { return el("cleanExpiredBtnText"); },
+  get workbenchToast() { return el("workbenchToast"); },
   get addGroupBtn() { return el("addGroupBtn"); },
   get groupGrid() { return el("groupGrid"); },
   get categoryEmptyState() { return el("categoryEmptyState"); },
@@ -243,6 +254,9 @@ const elements = {
   get settingsLightThemeTitle() { return el("settingsLightThemeTitle"); },
   get settingsLightThemeHint() { return el("settingsLightThemeHint"); },
   get settingsLightThemeGrid() { return el("settingsLightThemeGrid"); },
+  get settingsDarkThemeTitle() { return el("settingsDarkThemeTitle"); },
+  get settingsDarkThemeHint() { return el("settingsDarkThemeHint"); },
+  get settingsDarkThemeGrid() { return el("settingsDarkThemeGrid"); },
   get settingsGroupLayoutLabel() { return el("settingsGroupLayoutLabel"); },
   get settingsGroupLayoutDesc() { return el("settingsGroupLayoutDesc"); },
   get settingsGroupLayoutControl() { return el("settingsGroupLayoutControl"); },
@@ -631,6 +645,9 @@ function initStaticIcons() {
   const deleteCatIcon = elements.deleteCatBtn?.querySelector(".icon-slot");
   if (deleteCatIcon) renderSvgIcon(deleteCatIcon, SVG_ICONS.trash);
 
+  const cleanExpiredIcon = elements.cleanExpiredBtn?.querySelector(".icon-slot");
+  if (cleanExpiredIcon) renderSvgIcon(cleanExpiredIcon, SVG_ICONS.trash);
+
   const retryIcon = elements.retryLoadBtn?.querySelector(".icon-slot");
   if (retryIcon) renderSvgIcon(retryIcon, SVG_ICONS.retry);
 
@@ -827,6 +844,9 @@ function updateI18nLabels() {
   if (elements.layoutRowsBtn) {
     elements.layoutRowsBtn.title = t("layoutRowsTitle");
     elements.layoutRowsBtn.setAttribute("aria-label", t("layoutRowsTitle"));
+  }
+  if (elements.cleanExpiredBtnText) {
+    elements.cleanExpiredBtnText.textContent = t("cleanExpiredBtn");
   }
   updateThemeButtonUI();
   updateBackgroundUI(elements);
@@ -1532,6 +1552,10 @@ function setupEventListeners() {
     if (activeCat) openDeleteCategoryModal(activeCat);
   });
 
+  elements.cleanExpiredBtn?.addEventListener("click", async () => {
+    await handleCleanExpiredTempLinks();
+  });
+
   // Group Management Buttons
   elements.addGroupBtn?.addEventListener("click", () => {
     const activeCat = getActiveCategory();
@@ -1920,10 +1944,50 @@ const LIGHT_THEME_PALETTE_OPTIONS = [
   }
 ];
 
+const DARK_THEME_PALETTE_OPTIONS = [
+  {
+    key: "default",
+    titleKey: "darkThemeDefault",
+    descKey: "darkThemeDefaultDesc",
+    swatches: ["#1c1c1e", "#2c2c2e", "#0a84ff", "#f5f5f7"]
+  },
+  {
+    key: "midnight-slate",
+    titleKey: "darkThemeMidnightSlate",
+    descKey: "darkThemeMidnightSlateDesc",
+    swatches: ["#0f172a", "#1e293b", "#38bdf8", "#f1f5f9"]
+  },
+  {
+    key: "tokyo-night",
+    titleKey: "darkThemeTokyoNight",
+    descKey: "darkThemeTokyoNightDesc",
+    swatches: ["#1a1b26", "#24283b", "#7aa2f7", "#c0caf5"]
+  },
+  {
+    key: "nord-frost",
+    titleKey: "darkThemeNordFrost",
+    descKey: "darkThemeNordFrostDesc",
+    swatches: ["#2e3440", "#3b4252", "#88c0d0", "#eceff4"]
+  },
+  {
+    key: "everforest-dark",
+    titleKey: "darkThemeEverforestDark",
+    descKey: "darkThemeEverforestDarkDesc",
+    swatches: ["#272e33", "#2e383c", "#a7c080", "#d3c6aa"]
+  },
+  {
+    key: "warm-espresso",
+    titleKey: "darkThemeWarmEspresso",
+    descKey: "darkThemeWarmEspressoDesc",
+    swatches: ["#1c1816", "#27211e", "#e09f5a", "#f3eadf"]
+  }
+];
+
 function updateThemeButtonUI() {
   const mode = getThemeMode();
   const resolved = getResolvedTheme();
   const activeLightTheme = getLightTheme();
+  const activeDarkTheme = getDarkTheme();
   const autoInfo = getAutoInfo();
 
   let icon = SVG_ICONS.themeSystem;
@@ -1943,8 +2007,15 @@ function updateThemeButtonUI() {
     }
   } else if (mode === "dark") {
     icon = SVG_ICONS.themeDark;
-    text = t("themeDark");
-    tooltip = `${t("themeLabel")}: ${t("themeDark")}`;
+    const activePreset = DARK_THEME_PALETTE_OPTIONS.find((p) => p.key === activeDarkTheme);
+    if (activeDarkTheme !== "default" && activePreset) {
+      const presetName = t(activePreset.titleKey);
+      text = `${t("themeDark")} · ${presetName}`;
+      tooltip = `${t("themeLabel")}: ${t("themeDark")} (${presetName})`;
+    } else {
+      text = t("themeDark");
+      tooltip = `${t("themeLabel")}: ${t("themeDark")}`;
+    }
   } else if (mode === "system") {
     icon = SVG_ICONS.themeSystem;
     const sub = resolved === "dark" ? t("themeDark") : t("themeLight");
@@ -1985,12 +2056,14 @@ function openThemeModal() {
 
   const currentMode = getThemeMode();
   const currentLightTheme = getLightTheme();
+  const currentDarkTheme = getDarkTheme();
   const autoInfo = getAutoInfo();
 
   const modeButtons = [];
   const paletteCards = [];
+  const darkPaletteCards = [];
 
-  const syncSelectionUI = (activeMode, activeLight) => {
+  const syncSelectionUI = (activeMode, activeLight, activeDark = getDarkTheme()) => {
     modeButtons.forEach(({ key, btn }) => {
       const isSelected = activeMode === key;
       btn.classList.toggle("selected", isSelected);
@@ -1998,6 +2071,11 @@ function openThemeModal() {
     });
     paletteCards.forEach(({ key, card }) => {
       const isSelected = activeLight === key;
+      card.classList.toggle("selected", isSelected);
+      card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    });
+    darkPaletteCards.forEach(({ key, card }) => {
+      const isSelected = activeDark === key;
       card.classList.toggle("selected", isSelected);
       card.setAttribute("aria-pressed", isSelected ? "true" : "false");
     });
@@ -2143,7 +2221,7 @@ function openThemeModal() {
 
     card.addEventListener("click", async () => {
       const res = await setLightTheme(preset.key);
-      syncSelectionUI(res.mode, res.lightTheme);
+      syncSelectionUI(res.mode, res.lightTheme, getDarkTheme());
       updateThemeButtonUI();
     });
 
@@ -2153,6 +2231,69 @@ function openThemeModal() {
 
   paletteSection.appendChild(paletteGrid);
   container.appendChild(paletteSection);
+
+  const darkPaletteSection = document.createElement("div");
+  darkPaletteSection.className = "theme-palette-section";
+
+  const darkPaletteHeader = document.createElement("div");
+  darkPaletteHeader.className = "theme-palette-header";
+
+  const darkPaletteTitle = document.createElement("div");
+  darkPaletteTitle.className = "theme-palette-title";
+  darkPaletteTitle.textContent = t("darkThemeSectionTitle");
+  darkPaletteHeader.appendChild(darkPaletteTitle);
+
+  const darkPaletteHint = document.createElement("div");
+  darkPaletteHint.className = "theme-palette-hint";
+  darkPaletteHint.textContent = t("darkThemeSectionHint");
+  darkPaletteHeader.appendChild(darkPaletteHint);
+
+  darkPaletteSection.appendChild(darkPaletteHeader);
+
+  const darkPaletteGrid = document.createElement("div");
+  darkPaletteGrid.className = "theme-palette-grid";
+
+  DARK_THEME_PALETTE_OPTIONS.forEach((preset) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `theme-palette-card ${currentDarkTheme === preset.key ? "selected" : ""}`;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-pressed", currentDarkTheme === preset.key ? "true" : "false");
+    card.setAttribute("data-dark-preset", preset.key);
+
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "theme-swatch-row";
+    swatchRow.setAttribute("aria-hidden", "true");
+    preset.swatches.forEach((color) => {
+      const dot = document.createElement("span");
+      dot.className = "theme-swatch-dot";
+      dot.style.backgroundColor = color;
+      swatchRow.appendChild(dot);
+    });
+    card.appendChild(swatchRow);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "theme-palette-name";
+    nameEl.textContent = t(preset.titleKey);
+    card.appendChild(nameEl);
+
+    const descEl = document.createElement("span");
+    descEl.className = "theme-palette-desc";
+    descEl.textContent = t(preset.descKey);
+    card.appendChild(descEl);
+
+    card.addEventListener("click", async () => {
+      const res = await setDarkTheme(preset.key);
+      syncSelectionUI(res.mode, getLightTheme(), res.darkTheme);
+      updateThemeButtonUI();
+    });
+
+    darkPaletteCards.push({ key: preset.key, card });
+    darkPaletteGrid.appendChild(card);
+  });
+
+  darkPaletteSection.appendChild(darkPaletteGrid);
+  container.appendChild(darkPaletteSection);
 
   openModal(t("themeTitle"), container, () => true, t("bgClose") || "Close");
 }
@@ -3505,6 +3646,50 @@ function createHiddenIndicatorBadge() {
   return pill;
 }
 
+function createTempExpiryBadge(link) {
+  if (!link || !link.isTemp) return null;
+  const expired = isLinkExpired(link);
+  const pill = document.createElement("span");
+  pill.className = expired ? "link-temp-badge is-expired" : "link-temp-badge";
+  if (expired) {
+    pill.textContent = t("tempStashExpired");
+  } else {
+    const remaining = getLinkRemainingDays(link);
+    pill.textContent = remaining !== null ? t("tempStashDaysLeft", remaining) : t("tempStashBadge");
+  }
+  return pill;
+}
+
+let workbenchToastTimer = null;
+function showWorkbenchToast(message) {
+  if (!message) return;
+  announceA11y(message);
+  const toastEl = elements.workbenchToast;
+  if (!toastEl) return;
+  toastEl.textContent = message;
+  toastEl.style.display = "block";
+  if (workbenchToastTimer) {
+    clearTimeout(workbenchToastTimer);
+  }
+  workbenchToastTimer = setTimeout(() => {
+    workbenchToastTimer = null;
+    if (elements.workbenchToast) {
+      elements.workbenchToast.style.display = "none";
+    }
+  }, 4000);
+}
+
+async function handleCleanExpiredTempLinks() {
+  if (!state.data) return { removedCount: 0 };
+  const result = await cleanExpiredTempLinks(state.data);
+  await renderCategoryContent();
+  const msg = result.removedCount > 0
+    ? t("cleanExpiredToast", result.removedCount)
+    : t("cleanExpiredNoneToast");
+  showWorkbenchToast(msg);
+  return result;
+}
+
 /**
  * Switch active category without destroying tab DOM elements.
  * Preserves keyboard focus on the newly selected tab.
@@ -4020,6 +4205,20 @@ function renderActiveCategoryHeader() {
   }
   if (elements.deleteCatBtn) {
     elements.deleteCatBtn.disabled = state.data.categories.length <= 1;
+  }
+  if (elements.cleanExpiredBtn) {
+    let showCleanExpired = false;
+    if (activeCat.id === TEMP_STASH_CATEGORY_ID) {
+      const catGroupIds = new Set(currentGroups.map((g) => g.id));
+      const expiredCount = (state.data.links || []).filter(
+        (l) => l && catGroupIds.has(l.groupId) && isLinkExpired(l)
+      ).length;
+      showCleanExpired = expiredCount > 0;
+    }
+    elements.cleanExpiredBtn.style.display = showCleanExpired ? "inline-flex" : "none";
+    if (elements.cleanExpiredBtnText) {
+      elements.cleanExpiredBtnText.textContent = t("cleanExpiredBtn");
+    }
   }
 }
 
@@ -4755,6 +4954,11 @@ function createLinkItem(link, group) {
   textWrap.appendChild(summarySpan);
 
   anchor.appendChild(textWrap);
+
+  if (link.isTemp) {
+    const tempPill = createTempExpiryBadge(link);
+    if (tempPill) anchor.appendChild(tempPill);
+  }
 
   if (link.hidden === true) {
     anchor.appendChild(createHiddenIndicatorBadge());
@@ -6270,6 +6474,9 @@ function updateUnifiedSettingsI18n() {
   if (elements.settingsLightThemeTitle) elements.settingsLightThemeTitle.textContent = t("lightThemeSectionTitle");
   if (elements.settingsLightThemeHint) elements.settingsLightThemeHint.textContent = t("lightThemeSectionHint");
   renderSettingsLightThemeGrid();
+  if (elements.settingsDarkThemeTitle) elements.settingsDarkThemeTitle.textContent = t("darkThemeSectionTitle");
+  if (elements.settingsDarkThemeHint) elements.settingsDarkThemeHint.textContent = t("darkThemeSectionHint");
+  renderSettingsDarkThemeGrid();
 
   if (elements.settingsGroupLayoutLabel) elements.settingsGroupLayoutLabel.textContent = t("settingsGroupLayoutLabel");
   if (elements.settingsGroupLayoutDesc) elements.settingsGroupLayoutDesc.textContent = t("settingsGroupLayoutDesc");
@@ -6375,6 +6582,51 @@ function renderSettingsLightThemeGrid() {
   }
 }
 
+function renderSettingsDarkThemeGrid() {
+  const grid = elements.settingsDarkThemeGrid;
+  if (!grid || typeof document === "undefined") return;
+  const currentDark = getDarkTheme();
+  grid.replaceChildren();
+
+  for (const preset of DARK_THEME_PALETTE_OPTIONS) {
+    const isSelected = currentDark === preset.key;
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `theme-palette-card ${isSelected ? "selected" : ""}`;
+    card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    card.setAttribute("data-dark-preset", preset.key);
+
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "theme-swatch-row";
+    swatchRow.setAttribute("aria-hidden", "true");
+    for (const color of preset.swatches) {
+      const dot = document.createElement("span");
+      dot.className = "theme-swatch-dot";
+      dot.style.backgroundColor = color;
+      swatchRow.appendChild(dot);
+    }
+    card.appendChild(swatchRow);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "theme-palette-name";
+    nameEl.textContent = t(preset.titleKey);
+    card.appendChild(nameEl);
+
+    const descEl = document.createElement("span");
+    descEl.className = "theme-palette-desc";
+    descEl.textContent = t(preset.descKey);
+    card.appendChild(descEl);
+
+    card.addEventListener("click", async () => {
+      await setDarkTheme(preset.key);
+      updateThemeButtonUI();
+      syncSettingsAppearanceUI();
+    });
+
+    grid.appendChild(card);
+  }
+}
+
 function syncSettingsAppearanceUI() {
   const lang = getLanguage();
   if (elements.settingsLangEnBtn) {
@@ -6420,6 +6672,16 @@ function syncSettingsAppearanceUI() {
     const cards = elements.settingsLightThemeGrid.querySelectorAll("[data-light-preset]");
     cards.forEach((card) => {
       const isMatch = card.dataset.lightPreset === activeLight;
+      card.classList.toggle("selected", isMatch);
+      card.setAttribute("aria-pressed", String(isMatch));
+    });
+  }
+
+  const activeDark = getDarkTheme();
+  if (elements.settingsDarkThemeGrid) {
+    const cards = elements.settingsDarkThemeGrid.querySelectorAll("[data-dark-preset]");
+    cards.forEach((card) => {
+      const isMatch = card.dataset.darkPreset === activeDark;
       card.classList.toggle("selected", isMatch);
       card.setAttribute("aria-pressed", String(isMatch));
     });
@@ -7181,6 +7443,11 @@ function renderSearchResultsDOM(searchOut) {
       titleRow.appendChild(pinTag);
     }
 
+    if (item.link.isTemp) {
+      const tempPill = createTempExpiryBadge(item.link);
+      if (tempPill) titleRow.appendChild(tempPill);
+    }
+
     if (item.link.hidden === true) {
       titleRow.appendChild(createHiddenIndicatorBadge());
     }
@@ -7477,5 +7744,6 @@ export {
   handleGlobalSearchKeydown,
   computeTabScrollOverflow,
   setGroupLayout,
+  handleCleanExpiredTempLinks,
   initWorkbench
 };

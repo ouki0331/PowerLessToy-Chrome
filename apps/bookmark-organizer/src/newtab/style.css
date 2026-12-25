@@ -726,6 +726,119 @@
   }
 }
 
+/* ==========================================================================
+   Dark Theme Presets (Windows-friendly Slate, Indigo, Arctic, Forest, Roast)
+   ========================================================================== */
+[data-resolved-theme="dark"][data-dark-theme="midnight-slate"],
+:root[data-theme="dark"][data-dark-theme="midnight-slate"] {
+  --bg-app: #0f172a;
+  --bg-header: rgba(15, 23, 42, 0.85);
+  --bg-surface: #1e293b;
+  --bg-card: #1e293b;
+  --bg-subtle: #162032;
+  --bg-segmented: rgba(148, 163, 184, 0.14);
+  --bg-segmented-active: #334155;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --border-card: rgba(148, 163, 184, 0.16);
+  --text-main: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #7c8da3;
+  --primary: #38bdf8;
+  --primary-hover: #56ccf9;
+  --primary-active: #0ea5e9;
+  --primary-subtle: rgba(56, 189, 248, 0.16);
+  --primary-border: rgba(56, 189, 248, 0.36);
+}
+
+[data-resolved-theme="dark"][data-dark-theme="tokyo-night"],
+:root[data-theme="dark"][data-dark-theme="tokyo-night"] {
+  --bg-app: #1a1b26;
+  --bg-header: rgba(26, 27, 38, 0.86);
+  --bg-surface: #24283b;
+  --bg-card: #24283b;
+  --bg-subtle: #1f2335;
+  --bg-segmented: rgba(169, 177, 214, 0.12);
+  --bg-segmented-active: #3b4261;
+  --border-subtle: rgba(169, 177, 214, 0.12);
+  --border-strong: rgba(169, 177, 214, 0.24);
+  --border-card: rgba(169, 177, 214, 0.14);
+  --text-main: #c0caf5;
+  --text-secondary: #9aa5ce;
+  --text-muted: #737aa2;
+  --primary: #7aa2f7;
+  --primary-hover: #8fb4ff;
+  --primary-active: #5d87e6;
+  --primary-subtle: rgba(122, 162, 247, 0.16);
+  --primary-border: rgba(122, 162, 247, 0.35);
+}
+
+[data-resolved-theme="dark"][data-dark-theme="nord-frost"],
+:root[data-theme="dark"][data-dark-theme="nord-frost"] {
+  --bg-app: #2e3440;
+  --bg-header: rgba(46, 52, 64, 0.86);
+  --bg-surface: #3b4252;
+  --bg-card: #3b4252;
+  --bg-subtle: #353b49;
+  --bg-segmented: rgba(216, 222, 233, 0.10);
+  --bg-segmented-active: #4c566a;
+  --border-subtle: rgba(216, 222, 233, 0.12);
+  --border-strong: rgba(216, 222, 233, 0.24);
+  --border-card: rgba(216, 222, 233, 0.14);
+  --text-main: #eceff4;
+  --text-secondary: #d8dee9;
+  --text-muted: #9aa5b8;
+  --primary: #88c0d0;
+  --primary-hover: #9bd0df;
+  --primary-active: #6faec0;
+  --primary-subtle: rgba(136, 192, 208, 0.16);
+  --primary-border: rgba(136, 192, 208, 0.36);
+}
+
+[data-resolved-theme="dark"][data-dark-theme="everforest-dark"],
+:root[data-theme="dark"][data-dark-theme="everforest-dark"] {
+  --bg-app: #272e33;
+  --bg-header: rgba(39, 46, 51, 0.86);
+  --bg-surface: #2e383c;
+  --bg-card: #2e383c;
+  --bg-subtle: #2b3339;
+  --bg-segmented: rgba(211, 198, 170, 0.10);
+  --bg-segmented-active: #414b50;
+  --border-subtle: rgba(211, 198, 170, 0.12);
+  --border-strong: rgba(211, 198, 170, 0.24);
+  --border-card: rgba(211, 198, 170, 0.14);
+  --text-main: #d3c6aa;
+  --text-secondary: #a7b0a4;
+  --text-muted: #859289;
+  --primary: #a7c080;
+  --primary-hover: #b8cf93;
+  --primary-active: #8fa968;
+  --primary-subtle: rgba(167, 192, 128, 0.16);
+  --primary-border: rgba(167, 192, 128, 0.35);
+}
+
+[data-resolved-theme="dark"][data-dark-theme="warm-espresso"],
+:root[data-theme="dark"][data-dark-theme="warm-espresso"] {
+  --bg-app: #1c1816;
+  --bg-header: rgba(28, 24, 22, 0.86);
+  --bg-surface: #27211e;
+  --bg-card: #27211e;
+  --bg-subtle: #221c19;
+  --bg-segmented: rgba(245, 232, 215, 0.10);
+  --bg-segmented-active: #3a302b;
+  --border-subtle: rgba(245, 232, 215, 0.11);
+  --border-strong: rgba(245, 232, 215, 0.22);
+  --border-card: rgba(245, 232, 215, 0.13);
+  --text-main: #f3eadf;
+  --text-secondary: #c9b9a6;
+  --text-muted: #9b8b7a;
+  --primary: #e09f5a;
+  --primary-hover: #eab274;
+  --primary-active: #cc8842;
+  --primary-subtle: rgba(224, 159, 90, 0.16);
+  --primary-border: rgba(224, 159, 90, 0.36);
+}
+
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -4945,6 +5058,56 @@ input:checked + .slider:before {
   .settings-about-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Temporary Bookmark Stash Badges & Clean Expired Toolbar Button */
+.link-temp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-subtle);
+  border: 1px solid var(--primary-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.link-temp-badge.is-expired {
+  color: var(--danger);
+  background: var(--danger-subtle);
+  border-color: var(--danger-border);
+}
+
+.btn-clean-expired {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-subtle);
+}
+
+.btn-clean-expired:hover {
+  background: var(--danger);
+  color: #ffffff;
+  border-color: var(--danger);
+}
+
+.workbench-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  background: var(--text-main);
+  color: var(--bg-surface);
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
 }
 
 

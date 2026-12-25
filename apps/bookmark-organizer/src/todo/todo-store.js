@@ -599,6 +599,7 @@ export async function toggleTodo(id) {
     updated = {
       ...item,
       done: nextDone,
+      focus: nextDone ? false : item.focus,
       completedAt: nextDone ? now : null
     };
     return updated;
@@ -606,6 +607,13 @@ export async function toggleTodo(id) {
 
   if (!updated) return null;
   await saveTodos(next);
+
+  if (updated.done) {
+    const timer = await loadTodoTimer();
+    if (timer && timer.taskId === id) {
+      await saveTodoTimer({ taskId: null, taskText: "" });
+    }
+  }
   return updated;
 }
 

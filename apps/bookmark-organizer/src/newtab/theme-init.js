@@ -29,6 +29,18 @@ try {
   const rawLightTheme = localStorage.getItem("powerless_toy_light_theme") || "default";
   const lightTheme = allowedLightThemes.includes(rawLightTheme) ? rawLightTheme : "default";
   document.documentElement.setAttribute("data-light-theme", lightTheme);
+
+  const allowedDarkThemes = [
+    "default",
+    "midnight-slate",
+    "tokyo-night",
+    "nord-frost",
+    "everforest-dark",
+    "warm-espresso"
+  ];
+  const rawDarkTheme = localStorage.getItem("powerless_toy_dark_theme") || "default";
+  const darkTheme = allowedDarkThemes.includes(rawDarkTheme) ? rawDarkTheme : "default";
+  document.documentElement.setAttribute("data-dark-theme", darkTheme);
 } catch {
   // Graceful fallback
 }

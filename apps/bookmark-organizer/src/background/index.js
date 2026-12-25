@@ -19,7 +19,10 @@ import {
   findDomainMatches,
   subscribeStorageChanges,
   getLinkMetricsMap,
-  getGroupMetricsMap
+  getGroupMetricsMap,
+  ensureTempStashCategoryAndGroup,
+  TEMP_STASH_GROUP_ID,
+  DEFAULT_TEMP_TTL_DAYS
 } from "../newtab/storage.js";
 import {
   getDictSettings,
@@ -103,7 +106,7 @@ export async function updateTabBookmarkIcon(tabId, knownTab = null) {
     tab = await chrome.tabs.get(tabId).catch(() => null);
   }
 
-  if (!tab?.url || isRestrictedUrl(tab.url) || isBookmarkOrganizerUrl(tab.url)) {
+  if (!tab?.url || isRestrictedUrl(tab.url, { incognito: Boolean(tab.incognito) }) || isBookmarkOrganizerUrl(tab.url, { incognito: Boolean(tab.incognito) })) {
     await setActionIconSafe(tabId, DEFAULT_ACTION_ICONS);
     if (chrome.action?.setTitle) {
       await chrome.action.setTitle({ tabId, title: DEFAULT_ACTION_TITLE }).catch(() => {});
@@ -259,9 +262,17 @@ if (
 /**
  * Check if a URL belongs to the Bookmark Organizer extension itself.
  */
-export function isBookmarkOrganizerUrl(rawUrl) {
+export function isBookmarkOrganizerUrl(rawUrl, options = {}) {
   if (!rawUrl || typeof rawUrl !== "string") return false;
   const url = rawUrl.toLowerCase().trim();
+  const isIncognito = Boolean(options?.incognito);
+
+  if (!isIncognito) {
+    const stripped = url.split(/[?#]/)[0].replace(/\/+$/, "");
+    if (stripped === "chrome://newtab" || stripped === "edge://newtab") {
+      return true;
+    }
+  }
 
   if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
     try {
@@ -290,9 +301,9 @@ export function isBookmarkOrganizerUrl(rawUrl) {
  * Check if a URL cannot be injected with content scripts (browser internal, extension store, etc.).
  * Note: Bookmark Organizer's own new tab page is NOT restricted.
  */
-export function isRestrictedUrl(rawUrl) {
+export function isRestrictedUrl(rawUrl, options = {}) {
   if (!rawUrl || typeof rawUrl !== "string") return true;
-  if (isBookmarkOrganizerUrl(rawUrl)) return false;
+  if (isBookmarkOrganizerUrl(rawUrl, options)) return false;
 
   const url = rawUrl.toLowerCase().trim();
   return (
@@ -330,17 +341,24 @@ export async function getShortcutBindingStatus() {
 }
 
 /**
- * Find an existing Bookmark Organizer tab (preferring current window, then any window).
+ * Find an existing Bookmark Organizer tab (preferring current window, then any window),
+ * strictly isolated by incognito context so Incognito never steals focus to a normal window.
  */
-export async function findExistingWorkbenchTab() {
+export async function findExistingWorkbenchTab({ incognito = false } = {}) {
   if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") {
     return null;
   }
 
+  const targetIncognito = Boolean(incognito);
+  const isMatchingTab = (tab) =>
+    Boolean(tab) &&
+    Boolean(tab.incognito) === targetIncognito &&
+    isBookmarkOrganizerUrl(tab.url, { incognito: Boolean(tab.incognito) });
+
   try {
     const currentWinTabs = await chrome.tabs.query({ currentWindow: true });
     if (Array.isArray(currentWinTabs)) {
-      const match = currentWinTabs.find((tab) => tab && isBookmarkOrganizerUrl(tab.url));
+      const match = currentWinTabs.find(isMatchingTab);
       if (match) return match;
     }
   } catch {}
@@ -348,7 +366,7 @@ export async function findExistingWorkbenchTab() {
   try {
     const allTabs = await chrome.tabs.query({});
     if (Array.isArray(allTabs)) {
-      const match = allTabs.find((tab) => tab && isBookmarkOrganizerUrl(tab.url));
+      const match = allTabs.find(isMatchingTab);
       if (match) return match;
     }
   } catch {}
@@ -357,11 +375,17 @@ export async function findExistingWorkbenchTab() {
 }
 
 /**
- * Fallback to opening Bookmark Organizer new tab page with search overlay.
- * Reuses an existing Bookmark Organizer tab if one is already open.
+ * Fallback to opening Bookmark Organizer search:
+ * - In Incognito: tries chrome.action.openPopup() first so search stays inside the Incognito window,
+ *   then checks for an existing Incognito workbench tab without ever focusing a normal window.
+ * - In Normal mode: reuses any existing non-incognito Bookmark Organizer tab (including chrome://newtab/).
  * Logs structured diagnostic warning without recording sensitive data.
  */
-export async function fallbackToNewtabSearch(initialQuery = "", warnInfo = null) {
+export async function fallbackToNewtabSearch(
+  initialQuery = "",
+  warnInfo = null,
+  { incognito = false, windowId = null } = {}
+) {
   if (warnInfo) {
     console.warn(
       `[Bookmark Organizer] Overlay injection fallback: tabId=${warnInfo.tabId ?? "unknown"}, urlType=${warnInfo.urlType ?? "unknown"}, phase=${warnInfo.phase ?? "unknown"}, error=${warnInfo.error ?? "none"}`
@@ -369,9 +393,19 @@ export async function fallbackToNewtabSearch(initialQuery = "", warnInfo = null)
   }
   const queryParam = initialQuery ? `search=${encodeURIComponent(initialQuery)}` : "search";
   const targetUrl = chrome.runtime.getURL(`src/newtab/index.html#${queryParam}`);
+  const isIncognito = Boolean(incognito);
 
   try {
-    const existingTab = await findExistingWorkbenchTab();
+    if (isIncognito && typeof chrome.action?.openPopup === "function") {
+      try {
+        await chrome.action.openPopup();
+        return { openedPopup: true };
+      } catch {
+        // Fallback to existing incognito tab or creating a tab inside the incognito window
+      }
+    }
+
+    const existingTab = await findExistingWorkbenchTab({ incognito: isIncognito });
     if (existingTab && existingTab.id != null) {
       if (existingTab.windowId != null && chrome.windows?.update) {
         await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
@@ -395,7 +429,11 @@ export async function fallbackToNewtabSearch(initialQuery = "", warnInfo = null)
       return existingTab;
     }
 
-    return await chrome.tabs.create({ url: targetUrl });
+    const createOpts = { url: targetUrl };
+    if (windowId != null) {
+      createOpts.windowId = windowId;
+    }
+    return await chrome.tabs.create(createOpts);
   } catch (err) {
     console.warn("[Bookmark Organizer] Failed to open fallback new tab:", err);
   }
@@ -422,31 +460,48 @@ export async function executeInjectionWithRetry(tabId, messagePayload, attempt =
     tab = { id: tabId, url: "https://unknown" };
   }
 
+  const tabContext = {
+    incognito: Boolean(tab.incognito),
+    windowId: tab.windowId ?? null
+  };
+
   if (!tab.url) {
-    return await fallbackToNewtabSearch(messagePayload.initialQuery, {
-      tabId,
-      urlType: "empty",
-      phase: "pre-inject-url-check",
-      error: "Tab has no valid URL"
-    });
+    return await fallbackToNewtabSearch(
+      messagePayload.initialQuery,
+      {
+        tabId,
+        urlType: "empty",
+        phase: "pre-inject-url-check",
+        error: "Tab has no valid URL"
+      },
+      tabContext
+    );
   }
 
-  if (isRestrictedUrl(tab.url)) {
-    return await fallbackToNewtabSearch(messagePayload.initialQuery, {
-      tabId,
-      urlType: "restricted",
-      phase: "pre-inject-restricted-check",
-      error: "Target tab is restricted URL"
-    });
+  if (isRestrictedUrl(tab.url, { incognito: tabContext.incognito })) {
+    return await fallbackToNewtabSearch(
+      messagePayload.initialQuery,
+      {
+        tabId,
+        urlType: "restricted",
+        phase: "pre-inject-restricted-check",
+        error: "Target tab is restricted URL"
+      },
+      tabContext
+    );
   }
 
   if (!chrome.scripting?.executeScript) {
-    return await fallbackToNewtabSearch(messagePayload.initialQuery, {
-      tabId,
-      urlType: "webpage",
-      phase: "api-check",
-      error: "chrome.scripting.executeScript unavailable"
-    });
+    return await fallbackToNewtabSearch(
+      messagePayload.initialQuery,
+      {
+        tabId,
+        urlType: "webpage",
+        phase: "api-check",
+        error: "chrome.scripting.executeScript unavailable"
+      },
+      tabContext
+    );
   }
 
   try {
@@ -467,7 +522,11 @@ export async function executeInjectionWithRetry(tabId, messagePayload, attempt =
     if (attempt === 1) {
       try {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab && activeTab.id === tabId && !isRestrictedUrl(activeTab.url)) {
+        if (
+          activeTab &&
+          activeTab.id === tabId &&
+          !isRestrictedUrl(activeTab.url, { incognito: Boolean(activeTab.incognito) })
+        ) {
           return await executeInjectionWithRetry(tabId, messagePayload, 2, activeTab);
         }
       } catch {}
@@ -475,13 +534,19 @@ export async function executeInjectionWithRetry(tabId, messagePayload, attempt =
 
     // Final failure: log warning and fallback
     const finalTab = typeof chrome.tabs?.get === "function" ? await chrome.tabs.get(tabId).catch(() => null) : tab;
-    const urlType = finalTab ? (isRestrictedUrl(finalTab.url) ? "restricted" : "webpage") : "closed";
-    return await fallbackToNewtabSearch(messagePayload.initialQuery, {
-      tabId,
-      urlType,
-      phase: attempt === 1 ? "inject-or-message" : "retry-inject-or-message",
-      error: err.message
-    });
+    const finalIncognito = Boolean(finalTab?.incognito ?? tabContext.incognito);
+    const finalWindowId = finalTab?.windowId ?? tabContext.windowId;
+    const urlType = finalTab ? (isRestrictedUrl(finalTab.url, { incognito: finalIncognito }) ? "restricted" : "webpage") : "closed";
+    return await fallbackToNewtabSearch(
+      messagePayload.initialQuery,
+      {
+        tabId,
+        urlType,
+        phase: attempt === 1 ? "inject-or-message" : "retry-inject-or-message",
+        error: err.message
+      },
+      { incognito: finalIncognito, windowId: finalWindowId }
+    );
   }
 }
 
@@ -502,9 +567,11 @@ export async function handleTriggerOverlay(targetTab = null, { initialQuery = ""
   if (!tab || !tab.id) return;
 
   const url = tab.url || "";
+  const isIncognito = Boolean(tab.incognito);
+  const windowId = tab.windowId ?? null;
 
   // 1. Bookmark Organizer new tab page -> Trigger native spotlight search
-  if (isBookmarkOrganizerUrl(url)) {
+  if (isBookmarkOrganizerUrl(url, { incognito: isIncognito })) {
     try {
       const response = await chrome.tabs.sendMessage(tab.id, {
         type: "OPEN_BOOKMARK_SEARCH",
@@ -524,8 +591,8 @@ export async function handleTriggerOverlay(targetTab = null, { initialQuery = ""
   }
 
   // 2. Restricted browser page -> Fallback: Open Bookmark Organizer with search overlay
-  if (isRestrictedUrl(url)) {
-    await fallbackToNewtabSearch(initialQuery);
+  if (isRestrictedUrl(url, { incognito: isIncognito })) {
+    await fallbackToNewtabSearch(initialQuery, null, { incognito: isIncognito, windowId });
     return;
   }
 
@@ -553,7 +620,7 @@ export async function handleTriggerOverlay(targetTab = null, { initialQuery = ""
  */
 async function sendDictSelectionMessage(tab, payload) {
   if (!tab || typeof tab.id !== "number" || tab.id < 0) return false;
-  if (!tab.url || isRestrictedUrl(tab.url)) return false;
+  if (!tab.url || isRestrictedUrl(tab.url, { incognito: Boolean(tab.incognito) })) return false;
 
   try {
     const res = await chrome.tabs.sendMessage(tab.id, payload);
@@ -608,7 +675,7 @@ export async function handleLookupSelectionCommand() {
 
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
   const tab = Array.isArray(tabs) ? tabs[0] : null;
-  if (!tab || typeof tab.id !== "number" || isRestrictedUrl(tab.url)) {
+  if (!tab || typeof tab.id !== "number" || isRestrictedUrl(tab.url, { incognito: Boolean(tab.incognito) })) {
     return { triggered: false, reason: "restricted" };
   }
 
@@ -632,7 +699,7 @@ export async function handleContextMenuLookup(info, tab) {
     return;
   }
 
-  if (tab && typeof tab.id === "number" && !isRestrictedUrl(tab.url)) {
+  if (tab && typeof tab.id === "number" && !isRestrictedUrl(tab.url, { incognito: Boolean(tab.incognito) })) {
     const ok = await triggerSelectionLookupOnTab(tab, text);
     if (ok) return;
   }
@@ -657,7 +724,7 @@ export async function triggerTodoDrawerOnTab(targetTab = null, messageType = TOD
     tab = Array.isArray(tabs) ? tabs[0] : null;
   }
 
-  if (!tab || typeof tab.id !== "number" || tab.id < 0 || !tab.url || isRestrictedUrl(tab.url)) {
+  if (!tab || typeof tab.id !== "number" || tab.id < 0 || !tab.url || isRestrictedUrl(tab.url, { incognito: Boolean(tab.incognito) })) {
     return { triggered: false, reason: "restricted" };
   }
 
@@ -670,7 +737,7 @@ export async function triggerTodoDrawerOnTab(targetTab = null, messageType = TOD
     // Content script not yet loaded; inject on normal web pages
   }
 
-  if (isBookmarkOrganizerUrl(tab.url) || !chrome.scripting?.executeScript) {
+  if (isBookmarkOrganizerUrl(tab.url, { incognito: Boolean(tab.incognito) }) || !chrome.scripting?.executeScript) {
     return { triggered: false, reason: "unavailable" };
   }
 
@@ -747,6 +814,7 @@ export async function toggleUnlockCopyOnTab(tabId = null) {
   }
   let targetTabId = tabId;
   let targetUrl = "";
+  let targetIncognito = false;
   if (typeof targetTabId !== "number" || targetTabId < 0) {
     const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true }).catch(() => []);
     const activeTab = Array.isArray(tabs) ? tabs[0] : null;
@@ -755,12 +823,14 @@ export async function toggleUnlockCopyOnTab(tabId = null) {
     }
     targetTabId = activeTab.id;
     targetUrl = activeTab.url || "";
+    targetIncognito = Boolean(activeTab.incognito);
   } else if (typeof chrome.tabs?.get === "function") {
     const tab = await chrome.tabs.get(targetTabId).catch(() => null);
     targetUrl = tab?.url || "";
+    targetIncognito = Boolean(tab?.incognito);
   }
 
-  if (targetUrl && isRestrictedUrl(targetUrl)) {
+  if (targetUrl && isRestrictedUrl(targetUrl, { incognito: targetIncognito })) {
     return { success: false, error: "Cannot unlock copy on restricted browser pages" };
   }
 
@@ -856,40 +926,62 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
           const data = await loadWorkbenchData();
           let resolvedGroupId = message.groupId;
           let createdGroup = null;
+          let createdCategory = null;
+          let isTemp = false;
+          let expiresAt = null;
 
-          const hasValidGroupId =
-            Boolean(resolvedGroupId) &&
-            Array.isArray(data.groups) &&
-            data.groups.some((g) => g && g.id === resolvedGroupId);
+          if (message.isTemp) {
+            const stashRes = await ensureTempStashCategoryAndGroup(data);
+            resolvedGroupId = TEMP_STASH_GROUP_ID;
+            createdCategory = stashRes.createdCategory || null;
+            createdGroup = stashRes.createdGroup || null;
+            isTemp = true;
+            const hasExplicitTtl =
+              message.ttlDays !== undefined &&
+              message.ttlDays !== null &&
+              message.ttlDays !== "" &&
+              Number.isFinite(Number(message.ttlDays));
+            const ttlDays = hasExplicitTtl
+              ? Math.min(365, Math.max(1, Math.round(Number(message.ttlDays))))
+              : DEFAULT_TEMP_TTL_DAYS;
+            expiresAt = Date.now() + ttlDays * 86400000;
+          } else {
+            const hasValidGroupId =
+              Boolean(resolvedGroupId) &&
+              Array.isArray(data.groups) &&
+              data.groups.some((g) => g && g.id === resolvedGroupId);
 
-          if (!hasValidGroupId) {
-            const trimmedGroupName = String(message.groupName || "").trim();
-            if (!trimmedGroupName) {
-              throw new Error("Group ID or Group Name is required");
-            }
-            const targetCategoryId =
-              message.categoryId || data.activeCategoryId || data.categories?.[0]?.id;
-            if (!targetCategoryId) {
-              throw new Error("No target workspace category available");
-            }
+            if (!hasValidGroupId) {
+              const trimmedGroupName = String(message.groupName || "").trim();
+              if (!trimmedGroupName) {
+                throw new Error("Group ID or Group Name is required");
+              }
+              const targetCategoryId =
+                message.categoryId || data.activeCategoryId || data.categories?.[0]?.id;
+              if (!targetCategoryId) {
+                throw new Error("No target workspace category available");
+              }
 
-            const existingGroup = findGroupByNameInCategory(
-              data,
-              targetCategoryId,
-              trimmedGroupName
-            );
-            if (existingGroup) {
-              resolvedGroupId = existingGroup.id;
-            } else {
-              createdGroup = await addGroup(data, targetCategoryId, trimmedGroupName);
-              resolvedGroupId = createdGroup.id;
+              const existingGroup = findGroupByNameInCategory(
+                data,
+                targetCategoryId,
+                trimmedGroupName
+              );
+              if (existingGroup) {
+                resolvedGroupId = existingGroup.id;
+              } else {
+                createdGroup = await addGroup(data, targetCategoryId, trimmedGroupName);
+                resolvedGroupId = createdGroup.id;
+              }
             }
           }
 
           const newLink = await addLink(data, resolvedGroupId, {
             name: message.name,
             url: message.url,
-            badge: message.badge || ""
+            badge: message.badge || "",
+            isTemp,
+            expiresAt
           });
           if (sender?.tab?.id != null) {
             await updateTabBookmarkIcon(sender.tab.id, sender.tab).catch(() => {});
@@ -900,7 +992,8 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
             success: true,
             link: newLink,
             groupId: resolvedGroupId,
-            createdGroup
+            createdGroup,
+            ...(createdCategory ? { createdCategory } : {})
           });
         } catch (err) {
           sendResponse({ success: false, error: err.message });
@@ -940,13 +1033,23 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return;
     }
 
-    if (message.type === "OPEN_URL") {
-      if (message.inBackground) {
-        chrome.tabs.create({ url: message.url, active: false });
-      } else if (sender.tab?.id) {
+    if (message.type === "OPEN_URL" || message.type === "OPEN_URL_IN_NEW_TAB") {
+      const createOpts = { url: message.url };
+      if (sender?.tab?.windowId != null) {
+        createOpts.windowId = sender.tab.windowId;
+      }
+      if (message.type === "OPEN_URL_IN_NEW_TAB") {
+        if (typeof message.active === "boolean") {
+          createOpts.active = message.active;
+        }
+        chrome.tabs.create(createOpts);
+      } else if (message.inBackground) {
+        createOpts.active = false;
+        chrome.tabs.create(createOpts);
+      } else if (sender?.tab?.id != null) {
         chrome.tabs.update(sender.tab.id, { url: message.url });
       } else {
-        chrome.tabs.create({ url: message.url });
+        chrome.tabs.create(createOpts);
       }
       sendResponse({ success: true });
       return;
@@ -955,8 +1058,9 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     if (message.type === "OPEN_WORKBENCH") {
       (async () => {
         try {
+          const isIncognito = Boolean(sender?.tab?.incognito);
           const targetUrl = chrome.runtime.getURL(`src/newtab/index.html${message.hash || ""}`);
-          const existingTab = await findExistingWorkbenchTab();
+          const existingTab = await findExistingWorkbenchTab({ incognito: isIncognito });
           if (existingTab && existingTab.id != null) {
             if (existingTab.windowId != null && chrome.windows?.update) {
               await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
@@ -969,7 +1073,11 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
               await chrome.tabs.update(existingTab.id, updateOpts);
             }
           } else {
-            await chrome.tabs.create({ url: targetUrl });
+            const createOpts = { url: targetUrl };
+            if (sender?.tab?.windowId != null) {
+              createOpts.windowId = sender.tab.windowId;
+            }
+            await chrome.tabs.create(createOpts);
           }
           sendResponse({ success: true });
         } catch (err) {

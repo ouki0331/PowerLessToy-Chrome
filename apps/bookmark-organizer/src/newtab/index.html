@@ -196,6 +196,10 @@
             <span class="btn-text">Delete</span>
           </button>
         </div>
+        <button id="cleanExpiredBtn" class="btn btn-secondary btn-sm btn-clean-expired" type="button" style="display: none;">
+          <span class="icon-slot" aria-hidden="true"></span>
+          <span class="btn-text" id="cleanExpiredBtnText">Clean Expired</span>
+        </button>
         <button id="addGroupBtn" class="btn btn-primary btn-sm">
           <span class="icon-slot" aria-hidden="true"></span>
           <span class="btn-text">+ Add Group</span>
@@ -361,6 +365,14 @@
                   <div class="theme-palette-hint" id="settingsLightThemeHint">Applied whenever Light mode is active (including System &amp; Auto daytime).</div>
                 </div>
                 <div class="theme-palette-grid" id="settingsLightThemeGrid"></div>
+              </div>
+
+              <div class="dict-setting-card settings-card-stack">
+                <div class="theme-palette-header">
+                  <div class="theme-palette-title" id="settingsDarkThemeTitle">Dark Theme Palette</div>
+                  <div class="theme-palette-hint" id="settingsDarkThemeHint">Applied whenever Dark mode is active (including System &amp; Auto nighttime).</div>
+                </div>
+                <div class="theme-palette-grid" id="settingsDarkThemeGrid"></div>
               </div>
 
               <div class="dict-setting-card">
@@ -823,11 +835,11 @@
                 <div class="settings-about-grid">
                   <div class="settings-about-item">
                     <span class="settings-about-key" id="settingsAboutVersionLabel">Version</span>
-                    <span class="settings-about-val" id="settingsAboutVersionVal">0.8.1</span>
+                    <span class="settings-about-val" id="settingsAboutVersionVal">0.9.0</span>
                   </div>
                   <div class="settings-about-item">
                     <span class="settings-about-key" id="settingsAboutBuildLabel">Build</span>
-                    <span class="settings-about-val" id="settingsAboutBuildVal">v0.8.1</span>
+                    <span class="settings-about-val" id="settingsAboutBuildVal">v0.9.0</span>
                   </div>
                   <div class="settings-about-item">
                     <span class="settings-about-key" id="settingsAboutDictDbLabel">Dictionary DB</span>
@@ -887,6 +899,8 @@
       </button>
     </div>
   </aside>
+
+  <div id="workbenchToast" class="workbench-toast" role="status" aria-live="polite" style="display: none;"></div>
 
   <script src="../content/todo-drawer.js"></script>
   <script type="module" src="app.js"></script>

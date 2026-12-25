@@ -2114,6 +2114,63 @@
     }
   }
 
+  function splitMultilineTodoText(rawText) {
+    if (typeof rawText !== "string" || !/\r?\n/.test(rawText)) return [];
+    const lines = rawText.split(/\r?\n/);
+    const results = [];
+    for (const line of lines) {
+      let clean = line.trim();
+      if (!clean) continue;
+      // Strip common Markdown/bullet/numbered list prefixes (e.g., "- ", "* ", "- [ ] ", "1. ")
+      clean = clean
+        .replace(/^(?:[-*•・]|(?:\d+[.)]))\s+(?:\[[ xX]\]\s+)?/, "")
+        .replace(/^\[[ xX]\]\s+/, "")
+        .trim();
+      if (!clean) continue;
+      const hasBang = clean.startsWith("!");
+      const text = (hasBang ? clean.slice(1) : clean).trim();
+      if (text) {
+        results.push({ text, focus: hasBang });
+      }
+    }
+    return results;
+  }
+
+  async function handlePasteInComposer(e) {
+    if (!composerInput) return;
+    const pasted = e.clipboardData?.getData?.("text/plain") || "";
+    const parsedLines = splitMultilineTodoText(pasted);
+    if (parsedLines.length < 2) return;
+
+    e.preventDefault();
+    let sourceUrl = "";
+    let sourceTitle = "";
+    if (state.attachCurrentPage) {
+      sourceUrl = sanitizeHttpUrl(window.location.href);
+      sourceTitle = (document.title || "").trim();
+    }
+
+    const baseNow = Date.now();
+    const newItems = parsedLines.map((entry, idx) => ({
+      id: generateId(),
+      text: entry.text,
+      done: false,
+      focus: Boolean(state.composeFocus || entry.focus),
+      sourceUrl,
+      sourceTitle,
+      createdAt: baseNow + idx,
+      completedAt: null
+    }));
+
+    composerInput.value = "";
+    state.composeFocus = false;
+    state.attachCurrentPage = false;
+
+    await persistTodos([...newItems, ...state.todos]);
+    renderAll();
+    composerInput.focus();
+  }
+
   async function handleAddFromComposer() {
     if (!composerInput) return;
     const raw = composerInput.value.trim();
@@ -2345,10 +2402,16 @@
     }
     checkbox.addEventListener("click", async () => {
       const now = Date.now();
+      const nextDone = !item.done;
       const next = state.todos.map((t) =>
-        t.id === item.id ? { ...t, done: !t.done, completedAt: !t.done ? now : null } : t
+        t.id === item.id
+          ? { ...t, done: nextDone, focus: nextDone ? false : t.focus, completedAt: nextDone ? now : null }
+          : t
       );
       await persistTodos(next);
+      if (nextDone && state.timer?.taskId === item.id) {
+        await persistTimer({ taskId: null, taskText: "" });
+      }
       renderAll();
     });
     row.appendChild(checkbox);
@@ -2996,6 +3059,9 @@
         e.preventDefault();
         handleAddFromComposer();
       }
+    });
+    composerInput.addEventListener("paste", (e) => {
+      handlePasteInComposer(e).catch(() => {});
     });
 
     composerFocusBtn = document.createElement("button");

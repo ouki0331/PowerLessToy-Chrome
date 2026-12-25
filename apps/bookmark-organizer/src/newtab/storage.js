@@ -17,7 +17,15 @@ import {
   _resetDatabaseForTesting
 } from "./db.js";
 import { migrateFromChromeStorageIfNeeded } from "./migration.js";
-import { STORAGE_KEY, ACTIVE_CAT_KEY } from "./constants.js";
+import {
+  STORAGE_KEY,
+  ACTIVE_CAT_KEY,
+  TEMP_STASH_CATEGORY_ID,
+  TEMP_STASH_GROUP_ID,
+  DEFAULT_TEMP_TTL_DAYS
+} from "./constants.js";
+
+export { TEMP_STASH_CATEGORY_ID, TEMP_STASH_GROUP_ID, DEFAULT_TEMP_TTL_DAYS };
 
 // In-memory fallback for raw chrome.storage.local preferences in test env
 let rawMemoryStore = {};
@@ -733,14 +741,113 @@ export async function getGroupMetricsMap() {
   });
 }
 
+export async function ensureTempStashCategoryAndGroup(data) {
+  const result = await withTransaction([STORES.CATEGORIES, STORES.GROUPS], "readwrite", async (stores) => {
+    let category = await stores[STORES.CATEGORIES].get(TEMP_STASH_CATEGORY_ID);
+    let createdCategory = null;
+    if (!category) {
+      const allCats = await stores[STORES.CATEGORIES].getAll();
+      const maxCreatedAt = allCats.reduce((max, c) => Math.max(max, c.createdAt || 0), 0);
+      const now = Math.max(Date.now(), maxCreatedAt + 1);
+      category = {
+        id: TEMP_STASH_CATEGORY_ID,
+        name: "Temp Stash",
+        description: "Temporary bookmarks with automatic expiration",
+        isTempStash: true,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now
+      };
+      await stores[STORES.CATEGORIES].add(category);
+      createdCategory = category;
+    }
+
+    let group = await stores[STORES.GROUPS].get(TEMP_STASH_GROUP_ID);
+    let createdGroup = null;
+    if (!group) {
+      const allGroups = await stores[STORES.GROUPS].getAll();
+      const catGroups = allGroups.filter((g) => g.categoryId === TEMP_STASH_CATEGORY_ID);
+      const maxSortOrder = catGroups.reduce((max, g) => Math.max(max, g.sortOrder || 0), 0);
+      const maxCreatedAt = allGroups.reduce((max, g) => Math.max(max, g.createdAt || 0), 0);
+      const now = Math.max(Date.now(), maxCreatedAt + 1);
+      group = {
+        id: TEMP_STASH_GROUP_ID,
+        categoryId: TEMP_STASH_CATEGORY_ID,
+        name: "Inbox",
+        sortOrder: maxSortOrder + 1,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now
+      };
+      await stores[STORES.GROUPS].add(group);
+      createdGroup = group;
+    }
+
+    return { category, group, createdCategory, createdGroup };
+  });
+
+  if (data && typeof data === "object") {
+    if (Array.isArray(data.categories) && !data.categories.some((c) => c && c.id === TEMP_STASH_CATEGORY_ID)) {
+      data.categories.push(result.category);
+    }
+    if (Array.isArray(data.groups) && !data.groups.some((g) => g && g.id === TEMP_STASH_GROUP_ID)) {
+      data.groups.push(result.group);
+    }
+  }
+
+  return result;
+}
+
+export function isLinkExpired(link, now = Date.now()) {
+  if (!link || !link.isTemp || !Number.isFinite(link.expiresAt)) {
+    return false;
+  }
+  return link.expiresAt <= now;
+}
+
+export function getLinkRemainingDays(link, now = Date.now()) {
+  if (!link || !link.isTemp || !Number.isFinite(link.expiresAt)) {
+    return null;
+  }
+  const diffMs = link.expiresAt - now;
+  if (diffMs <= 0) return 0;
+  return Math.ceil(diffMs / 86400000);
+}
+
+export async function cleanExpiredTempLinks(data, now = Date.now()) {
+  const { removedIds } = await withTransaction([STORES.LINKS], "readwrite", async (stores) => {
+    const allLinks = await stores[STORES.LINKS].getAll();
+    const expired = allLinks.filter((l) => isLinkExpired(l, now));
+    const ids = [];
+    for (const link of expired) {
+      await stores[STORES.LINKS].delete(link.id);
+      ids.push(link.id);
+    }
+    return { removedIds: ids };
+  });
+
+  if (data && typeof data === "object" && Array.isArray(data.links) && removedIds.length > 0) {
+    const removedSet = new Set(removedIds);
+    data.links = data.links.filter((l) => !l || !removedSet.has(l.id));
+  }
+
+  return { removedCount: removedIds.length, removedIds };
+}
+
 /**
  * Add a link to a group
  */
-export async function addLink(data, groupId, { name, url, badge = "", hidden = false }) {
+export async function addLink(
+  data,
+  groupId,
+  { name, url, badge = "", hidden = false, isTemp = false, expiresAt = null }
+) {
   const trimmedName = (name || "").trim();
   const trimmedUrl = (url || "").trim();
   const trimmedBadge = (badge || "").trim();
   const isHidden = Boolean(hidden);
+  const nextIsTemp = Boolean(isTemp);
+  const nextExpiresAt = Number.isFinite(expiresAt) ? expiresAt : null;
 
   if (!trimmedName) {
     throw new Error("Link name cannot be empty");
@@ -764,6 +871,8 @@ export async function addLink(data, groupId, { name, url, badge = "", hidden = f
       url: trimmedUrl,
       badge: trimmedBadge,
       hidden: isHidden,
+      isTemp: nextIsTemp,
+      expiresAt: nextExpiresAt,
       revision: 1,
       createdAt: now,
       updatedAt: now
@@ -782,7 +891,12 @@ export async function addLink(data, groupId, { name, url, badge = "", hidden = f
 /**
  * Edit an existing link with optimistic revision lock
  */
-export async function editLink(data, linkId, { name, url, badge = "", hidden }, expectedRevision) {
+export async function editLink(
+  data,
+  linkId,
+  { name, url, badge = "", hidden, isTemp, expiresAt },
+  expectedRevision
+) {
   const trimmedName = (name || "").trim();
   const trimmedUrl = (url || "").trim();
   const trimmedBadge = (badge || "").trim();
@@ -801,12 +915,20 @@ export async function editLink(data, linkId, { name, url, badge = "", hidden }, 
     const nextRev = (latest.revision || 1) + 1;
     const now = Date.now();
     const nextHidden = hidden !== undefined ? Boolean(hidden) : Boolean(latest.hidden);
+    const nextIsTemp = isTemp !== undefined ? Boolean(isTemp) : Boolean(latest.isTemp);
+    const nextExpiresAt = !nextIsTemp
+      ? null
+      : expiresAt !== undefined
+        ? (Number.isFinite(expiresAt) ? expiresAt : null)
+        : (Number.isFinite(latest.expiresAt) ? latest.expiresAt : null);
     const mutated = {
       ...latest,
       name: trimmedName,
       url: trimmedUrl,
       badge: trimmedBadge,
       hidden: nextHidden,
+      isTemp: nextIsTemp,
+      expiresAt: nextExpiresAt,
       revision: nextRev,
       updatedAt: now
     };
@@ -821,6 +943,8 @@ export async function editLink(data, linkId, { name, url, badge = "", hidden }, 
 
   return updated;
 }
+
+export const updateLink = editLink;
 
 /**
  * Delete a link
@@ -858,7 +982,10 @@ export async function moveLink(data, linkId, targetGroupId, expectedRevision) {
     const latest = await stores[STORES.LINKS].get(linkId);
     verifyRevision(latest, expectedRevision, "Link", linkId);
 
-    if (latest.groupId === targetGroupId) {
+    const shouldPromoteFromTemp =
+      Boolean(latest.isTemp) && targetGroup.categoryId !== TEMP_STASH_CATEGORY_ID;
+
+    if (latest.groupId === targetGroupId && !shouldPromoteFromTemp) {
       return latest;
     }
 
@@ -867,6 +994,7 @@ export async function moveLink(data, linkId, targetGroupId, expectedRevision) {
     const mutated = {
       ...latest,
       groupId: targetGroupId,
+      ...(shouldPromoteFromTemp ? { isTemp: false, expiresAt: null } : {}),
       revision: nextRev,
       updatedAt: now
     };
@@ -881,6 +1009,8 @@ export async function moveLink(data, linkId, targetGroupId, expectedRevision) {
 
   return updated;
 }
+
+export const moveLinkToGroup = moveLink;
 
 /**
  * Return pinned links in deterministic display order (BMK-PIN-001 / BMK-PIN-002).

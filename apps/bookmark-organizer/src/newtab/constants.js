@@ -23,6 +23,21 @@ export const LIGHT_THEME_PRESETS = [
   "sage-bento"
 ];
 
+export const DARK_THEME_STORAGE_KEY = "powerless_toy_dark_theme";
+export const DEFAULT_DARK_THEME = "default";
+export const DARK_THEME_PRESETS = [
+  "default",
+  "midnight-slate",
+  "tokyo-night",
+  "nord-frost",
+  "everforest-dark",
+  "warm-espresso"
+];
+
+export const TEMP_STASH_CATEGORY_ID = "cat_temp_stash";
+export const TEMP_STASH_GROUP_ID = "grp_temp_stash_inbox";
+export const DEFAULT_TEMP_TTL_DAYS = 30;
+
 export const BG_CONFIG_KEY = "powerless_toy_bg_config";
 export const BG_CURRENT_KEY = "powerless_toy_bg_current";
 export const BG_FAVORITES_KEY = "powerless_toy_bg_favorites";

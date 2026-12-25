@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.9.0] - 2026-12-25
+
+### Added
+- **5 Dark Theme Presets**:
+  - Added `Midnight Slate`, `Tokyo Night`, `Nord Frost`, `Everforest Dark`, and `Warm Espresso` dark theme presets with zero-FOUC initialization (`theme-init.js`), available in Unified Settings → General and the appearance dock (100% excluded from bookmark JSON export).
+- **Temporary Bookmark Stash (`Temp Stash`)**:
+  - Added one-click **Save to Temp Stash** (`30d` / `60d` TTL) in `Ctrl+Shift+K` Quick Capture with expiry badges (`Xd left` / `Expired`), one-click **Clean Expired** sweep, and automatic promotion to permanent bookmark when dragged/moved into any regular group.
+- **Ctrl+Shift+K Environment Filter**:
+  - Added an `ALL / LOCAL / DEV / TEST / PROD` filter pill bar inside the Spotlight overlay with `Ctrl+E` (macOS, avoiding Option+E dead-key accents) / `Alt+E` (Windows/Linux) cycling and inline `@prod` / `env:dev` token filtering.
+- **To-Do Quality-of-Life Enhancements**:
+  - Pasting multi-line text into the To-Do composer automatically splits lines into individual tasks (stripping common Markdown/bullet prefixes).
+  - Completing a task automatically removes it from Focus and unbinds it from the Focus Timer bar.
+
+### Fixed
+- **Single-Tab Reuse on `chrome://newtab/`**: Recognized normal-window `chrome://newtab/` and `edge://newtab/` as existing Bookmark Organizer tabs so pressing `Ctrl+Shift+K` reuses the single open tab instead of opening duplicates.
+- **Incognito Mode Window Isolation**: Prevented Incognito shortcuts and link launches from stealing focus to normal windows (using `chrome.action.openPopup()` on Incognito restricted pages and preserving `windowId` for opened links).
+
+---
+
 ## [0.8.1] - 2026-12-17
 
 ### Added

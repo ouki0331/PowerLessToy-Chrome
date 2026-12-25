@@ -245,7 +245,19 @@
       cmdUnlockCopyDesc: "Bypass copy, text-selection, and right-click restrictions on this page",
       unlockCopyEnabledToast: "Copy & selection unlocked on this page",
       unlockCopyDisabledToast: "Unlock Copy disabled on this page",
-      unlockCopyFailedToast: "Cannot unlock copy on this page"
+      unlockCopyFailedToast: "Cannot unlock copy on this page",
+      envFilterHint: "Alt+E Env",
+      envFilterHintMac: "Ctrl+E Env",
+      envFilterTooltip: (env) => {
+        const keyLabel = isMac ? "Ctrl+E" : "Alt+E";
+        return env === "ALL" ? `Show all environments (${keyLabel})` : `Filter ${env} bookmarks (${keyLabel})`;
+      },
+      captureTempStashLabel: "Save to Temp Stash",
+      captureTempStashHint: "Auto-expires unless moved to a permanent group",
+      tempTtl30: "30d",
+      tempTtl60: "60d",
+      tempBadge: "TEMP",
+      tempExpiredBadge: "Expired"
     },
     ja: {
       placeholderAll: "コマンドまたはブックマークを検索...",
@@ -313,16 +325,31 @@
       cmdUnlockCopyDesc: "このページのコピー禁止・文字選択禁止・右クリック禁止を解除 (トグル)",
       unlockCopyEnabledToast: "このページのコピー・選択制限を解除しました",
       unlockCopyDisabledToast: "コピー制限解除をオフにしました",
-      unlockCopyFailedToast: "このページではコピー制限を解除できません"
+      unlockCopyFailedToast: "このページではコピー制限を解除できません",
+      envFilterHint: "Alt+E 環境",
+      envFilterHintMac: "Ctrl+E 環境",
+      envFilterTooltip: (env) => {
+        const keyLabel = isMac ? "Ctrl+E" : "Alt+E";
+        return env === "ALL" ? `すべての環境を表示 (${keyLabel})` : `${env} 環境のみ表示 (${keyLabel})`;
+      },
+      captureTempStashLabel: "Temp Stash に一時保存",
+      captureTempStashHint: "別グループへ移動しない場合、期限切れとして整理対象になります",
+      tempTtl30: "30日",
+      tempTtl60: "60日",
+      tempBadge: "一時",
+      tempExpiredBadge: "期限切れ"
     }
   };
 
-  const isMac = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+  const isMac = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform || "");
+
+  const ENV_FILTERS = ["ALL", "LOCAL", "DEV", "TEST", "PROD"];
 
   // Overlay state
   const state = {
     isOpen: false,
     scope: "all", // "all" | "bookmarks"
+    envFilter: "ALL", // "ALL" | "LOCAL" | "DEV" | "TEST" | "PROD"
     query: "",
     selectedIndex: 0,
     items: [],
@@ -343,6 +370,8 @@
       selectedGroupId: "",
       newGroupName: "",
       selectedTag: "",
+      isTemp: false,
+      ttlDays: 30,
       duplicate: null
     }
   };
@@ -530,6 +559,79 @@
       color: var(--text-main);
     }
 
+    .pt-env-filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+    }
+
+    .pt-env-filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pt-env-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-family: inherit;
+      line-height: 1.5;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+
+    .pt-env-pill:hover {
+      background: var(--bg-hover);
+      color: var(--text-main);
+    }
+
+    .pt-env-pill[data-env-filter="ALL"].is-active {
+      background: var(--primary-subtle);
+      color: var(--primary);
+      border-color: var(--primary-border);
+    }
+
+    .pt-env-pill[data-env-filter="LOCAL"].is-active {
+      background: var(--badge-local-bg);
+      color: var(--badge-local-text);
+      border-color: var(--badge-local-text);
+    }
+
+    .pt-env-pill[data-env-filter="DEV"].is-active {
+      background: var(--badge-dev-bg);
+      color: var(--badge-dev-text);
+      border-color: var(--badge-dev-text);
+    }
+
+    .pt-env-pill[data-env-filter="TEST"].is-active {
+      background: var(--badge-test-bg);
+      color: var(--badge-test-text);
+      border-color: var(--badge-test-text);
+    }
+
+    .pt-env-pill[data-env-filter="PROD"].is-active {
+      background: var(--badge-prod-bg);
+      color: var(--badge-prod-text);
+      border-color: var(--badge-prod-text);
+    }
+
+    .pt-env-filter-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
     .pt-results-body {
       flex: 1;
       overflow-y: auto;
@@ -635,6 +737,8 @@
     .pt-badge-test { background: var(--badge-test-bg); color: var(--badge-test-text); }
     .pt-badge-prod { background: var(--badge-prod-bg); color: var(--badge-prod-text); }
     .pt-badge-custom { background: var(--bg-hover); color: var(--text-secondary); }
+    .pt-badge-temp { background: var(--primary-subtle); color: var(--primary); border: 1px solid rgba(0, 113, 227, 0.25); }
+    .pt-badge-temp-expired { background: rgba(255, 59, 48, 0.14); color: var(--danger); border: 1px solid rgba(255, 59, 48, 0.3); }
 
     .pt-item-right {
       display: flex;
@@ -1041,6 +1145,48 @@
       color: var(--danger);
     }
 
+    .pt-temp-stash-group {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .pt-temp-stash-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .pt-temp-stash-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      cursor: pointer;
+    }
+
+    .pt-temp-ttl-select {
+      width: auto;
+      min-width: 82px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+
+    .pt-temp-ttl-select:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .pt-form-input:disabled,
+    .pt-combobox-toggle-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
     .pt-capture-actions {
       display: flex;
       justify-content: flex-end;
@@ -1204,14 +1350,132 @@
   renderSvg(container.querySelector("#toastIcon"), ICONS.checkCircle);
   shadow.appendChild(container);
 
+  // Build compact Environment Filter Bar (#envFilterBar) via pure DOM (zero innerHTML)
+  const envFilterBar = document.createElement("div");
+  envFilterBar.id = "envFilterBar";
+  envFilterBar.setAttribute("id", "envFilterBar");
+  envFilterBar.className = "pt-env-filter-bar";
+  envFilterBar.setAttribute("role", "toolbar");
+
+  const envFilterPillsWrap = document.createElement("div");
+  envFilterPillsWrap.className = "pt-env-filter-pills";
+
+  const envFilterButtons = new Map();
+  for (const envName of ENV_FILTERS) {
+    const pillBtn = document.createElement("button");
+    pillBtn.type = "button";
+    pillBtn.setAttribute("type", "button");
+    pillBtn.className = "pt-env-pill";
+    pillBtn.setAttribute("data-env-filter", envName);
+    pillBtn.setAttribute("aria-pressed", envName === "ALL" ? "true" : "false");
+    pillBtn.textContent = envName;
+    if (envName === "ALL") {
+      pillBtn.classList.add("is-active");
+    }
+    pillBtn.addEventListener("click", () => {
+      const { envToken } = parseEnvQueryToken(state.query);
+      const effectiveEnv = envToken || state.envFilter || "ALL";
+      const nextEnv = envName !== "ALL" && effectiveEnv === envName ? "ALL" : envName;
+      setEnvFilter(nextEnv);
+    });
+    envFilterButtons.set(envName, pillBtn);
+    envFilterPillsWrap.appendChild(pillBtn);
+  }
+
+  const envFilterHintEl = document.createElement("span");
+  envFilterHintEl.id = "envFilterHint";
+  envFilterHintEl.setAttribute("id", "envFilterHint");
+  envFilterHintEl.className = "pt-env-filter-hint";
+  envFilterHintEl.textContent = isMac ? getI18n().envFilterHintMac : getI18n().envFilterHint;
+
+  envFilterBar.appendChild(envFilterPillsWrap);
+  envFilterBar.appendChild(envFilterHintEl);
+
+  const searchViewNode = container.querySelector("#searchView");
+  const resultsBodyNode = container.querySelector("#resultsBody");
+  if (searchViewNode) {
+    if (typeof searchViewNode.insertBefore === "function" && resultsBodyNode) {
+      searchViewNode.insertBefore(envFilterBar, resultsBodyNode);
+    } else {
+      searchViewNode.appendChild(envFilterBar);
+    }
+  }
+
+  // Build Save to Temp Stash row inside Quick Capture view via pure DOM (zero innerHTML)
+  const tempStashGroup = document.createElement("div");
+  tempStashGroup.id = "tempStashGroup";
+  tempStashGroup.setAttribute("id", "tempStashGroup");
+  tempStashGroup.className = "pt-form-group pt-temp-stash-group";
+
+  const tempStashRow = document.createElement("div");
+  tempStashRow.className = "pt-temp-stash-row";
+
+  const tempStashLabel = document.createElement("label");
+  tempStashLabel.className = "pt-temp-stash-label";
+  tempStashLabel.htmlFor = "captureTempStashToggle";
+
+  const tempStashCheckbox = document.createElement("input");
+  tempStashCheckbox.type = "checkbox";
+  tempStashCheckbox.id = "captureTempStashToggle";
+  tempStashCheckbox.setAttribute("id", "captureTempStashToggle");
+  tempStashCheckbox.checked = false;
+
+  const tempStashLabelText = document.createElement("span");
+  tempStashLabelText.id = "labelTempStash";
+  tempStashLabelText.setAttribute("id", "labelTempStash");
+  tempStashLabelText.textContent = getI18n().captureTempStashLabel;
+
+  tempStashLabel.appendChild(tempStashCheckbox);
+  tempStashLabel.appendChild(tempStashLabelText);
+
+  const tempTtlSelect = document.createElement("select");
+  tempTtlSelect.id = "captureTempTtlSelect";
+  tempTtlSelect.setAttribute("id", "captureTempTtlSelect");
+  tempTtlSelect.className = "pt-form-input pt-temp-ttl-select";
+  tempTtlSelect.disabled = true;
+
+  const opt30 = document.createElement("option");
+  opt30.value = "30";
+  opt30.textContent = getI18n().tempTtl30;
+  const opt60 = document.createElement("option");
+  opt60.value = "60";
+  opt60.textContent = getI18n().tempTtl60;
+  tempTtlSelect.appendChild(opt30);
+  tempTtlSelect.appendChild(opt60);
+  tempTtlSelect.value = "30";
+
+  tempStashRow.appendChild(tempStashLabel);
+  tempStashRow.appendChild(tempTtlSelect);
+
+  const tempStashHint = document.createElement("p");
+  tempStashHint.id = "tempStashHint";
+  tempStashHint.setAttribute("id", "tempStashHint");
+  tempStashHint.className = "pt-hint-info";
+  tempStashHint.textContent = getI18n().captureTempStashHint;
+
+  tempStashGroup.appendChild(tempStashRow);
+  tempStashGroup.appendChild(tempStashHint);
+
+  const captureViewNode = container.querySelector("#captureView");
+  const duplicateAlertNode = container.querySelector("#duplicateAlert");
+  if (captureViewNode) {
+    if (typeof captureViewNode.insertBefore === "function" && duplicateAlertNode) {
+      captureViewNode.insertBefore(tempStashGroup, duplicateAlertNode);
+    } else {
+      captureViewNode.appendChild(tempStashGroup);
+    }
+  }
+
   // References inside shadow root
   const els = {
     backdrop: container,
     dialog: container.querySelector(".pt-dialog"),
-    searchView: container.querySelector("#searchView"),
+    searchView: searchViewNode,
     searchInput: container.querySelector("#searchInput"),
     clearBtn: container.querySelector("#clearBtn"),
-    resultsBody: container.querySelector("#resultsBody"),
+    envFilterBar,
+    envFilterHint: envFilterHintEl,
+    resultsBody: resultsBodyNode,
     emptyState: container.querySelector("#emptyState"),
     footerScope: container.querySelector("#footerScope"),
     footerNav: container.querySelector("#footerNav"),
@@ -1239,6 +1503,12 @@
     labelTag: container.querySelector("#labelTag"),
     tagChips: container.querySelector("#tagChips"),
     customTagInput: container.querySelector("#customTagInput"),
+    captureTempStashToggle: tempStashCheckbox,
+    labelTempStash: tempStashLabelText,
+    captureTempTtlSelect: tempTtlSelect,
+    tempTtlOpt30: opt30,
+    tempTtlOpt60: opt60,
+    tempStashHint,
     duplicateAlert: container.querySelector("#duplicateAlert"),
     duplicateTitle: container.querySelector("#duplicateTitle"),
     duplicateLocation: container.querySelector("#duplicateLocation"),
@@ -1463,18 +1733,86 @@
     return commands.filter((c) => c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
   }
 
+  function parseEnvQueryToken(rawQuery) {
+    const input = typeof rawQuery === "string" ? rawQuery : "";
+    let envToken = null;
+    const remaining = [];
+    for (const part of input.trim().split(/\s+/)) {
+      if (!part) continue;
+      const match = part.match(/^(?:@|env:)(local|dev|test|prod)$/i);
+      if (match) {
+        envToken = match[1].toUpperCase();
+      } else {
+        remaining.push(part);
+      }
+    }
+    return {
+      envToken,
+      cleanQuery: remaining.join(" ")
+    };
+  }
+
+  function updateEnvFilterUI() {
+    const t = getI18n();
+    const { envToken } = parseEnvQueryToken(state.query);
+    const effectiveEnv = envToken || state.envFilter || "ALL";
+    for (const [envName, btn] of envFilterButtons.entries()) {
+      const isActive = envName === effectiveEnv;
+      btn.classList.toggle("is-active", isActive);
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      btn.title = t.envFilterTooltip(envName);
+    }
+    if (els.envFilterHint) {
+      els.envFilterHint.textContent = isMac ? t.envFilterHintMac : t.envFilterHint;
+    }
+  }
+
+  function setEnvFilter(nextEnv = "ALL") {
+    const normalized = String(nextEnv || "ALL").trim().toUpperCase();
+    state.envFilter = ENV_FILTERS.includes(normalized) ? normalized : "ALL";
+    state.selectedIndex = 0;
+
+    const { envToken, cleanQuery } = parseEnvQueryToken(state.query);
+    if (envToken) {
+      state.query = cleanQuery;
+      els.searchInput.value = cleanQuery;
+      els.clearBtn.style.display = cleanQuery ? "flex" : "none";
+    }
+
+    updateEnvFilterUI();
+    renderStream();
+    try {
+      els.searchInput.focus();
+    } catch {}
+    return state.envFilter;
+  }
+
+  function cycleEnvFilter() {
+    const { envToken } = parseEnvQueryToken(state.query);
+    const current = envToken || state.envFilter || "ALL";
+    const idx = ENV_FILTERS.indexOf(current);
+    const nextEnv = ENV_FILTERS[(idx === -1 ? 0 : idx + 1) % ENV_FILTERS.length];
+    return setEnvFilter(nextEnv);
+  }
+
   function getBookmarks() {
     if (!state.data || !Array.isArray(state.data.links)) return [];
     const catMap = new Map((state.data.categories || []).map((c) => [c.id, c]));
     const groupMap = new Map((state.data.groups || []).map((g) => [g.id, g]));
 
+    const { envToken, cleanQuery } = parseEnvQueryToken(state.query);
+    const effectiveEnv = envToken || state.envFilter || "ALL";
+
     const links = state.data.links.filter((l) => {
       if (!l) return false;
       if (l.hidden && !state.isPrivateUnlocked) return false;
+      if (effectiveEnv !== "ALL" && String(l.badge || "").trim().toUpperCase() !== effectiveEnv) {
+        return false;
+      }
       return true;
     });
 
-    const q = (state.query || "").trim().toLowerCase();
+    const q = (cleanQuery || "").trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
     const scored = [];
@@ -1526,7 +1864,7 @@
 
     if (tokens.length === 0) {
       scored.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastUsedAt - a.lastUsedAt) || a.title.localeCompare(b.title));
-      return scored.slice(0, 12);
+      return effectiveEnv === "ALL" ? scored.slice(0, 12) : scored;
     }
 
     scored.sort((a, b) => (b.score - a.score) || (b.lastUsedAt - a.lastUsedAt) || a.title.localeCompare(b.title));
@@ -1820,7 +2158,9 @@
     }
 
     const t = getI18n();
-    const commands = state.scope === "all" ? getCommands() : [];
+    const { envToken, cleanQuery } = parseEnvQueryToken(state.query);
+    const effectiveEnv = envToken || state.envFilter || "ALL";
+    const commands = state.scope === "all" && effectiveEnv === "ALL" ? getCommands() : [];
     const bookmarks = getBookmarks();
 
     const flatItems = [...commands, ...bookmarks];
@@ -1859,7 +2199,7 @@
     if (bookmarks.length > 0) {
       const bmkHeader = document.createElement("div");
       bmkHeader.className = "pt-section-header";
-      bmkHeader.textContent = state.query ? t.sectionBookmarks : t.sectionRecent;
+      bmkHeader.textContent = cleanQuery || effectiveEnv !== "ALL" ? t.sectionBookmarks : t.sectionRecent;
       els.resultsBody.appendChild(bmkHeader);
 
       for (const bmk of bookmarks) {
@@ -1910,6 +2250,15 @@
       }`;
       badge.textContent = item.badge;
       titleRow.appendChild(badge);
+    }
+
+    if (item.type === "bookmark" && item.link?.isTemp) {
+      const i18n = getI18n();
+      const isExpired = Number.isFinite(item.link.expiresAt) && item.link.expiresAt <= Date.now();
+      const tempBadge = document.createElement("span");
+      tempBadge.className = `pt-item-badge ${isExpired ? "pt-badge-temp-expired" : "pt-badge-temp"}`;
+      tempBadge.textContent = isExpired ? i18n.tempExpiredBadge : i18n.tempBadge;
+      titleRow.appendChild(tempBadge);
     }
     text.appendChild(titleRow);
 
@@ -2017,6 +2366,21 @@
     els.duplicateTitle.textContent = t.captureDuplicateTitle;
     els.cancelCaptureBtn.textContent = t.captureCancelBtn;
     els.saveCaptureBtn.textContent = t.captureSaveBtn;
+    if (els.labelTempStash) els.labelTempStash.textContent = t.captureTempStashLabel;
+    if (els.tempStashHint) els.tempStashHint.textContent = t.captureTempStashHint;
+    if (els.tempTtlOpt30) els.tempTtlOpt30.textContent = t.tempTtl30;
+    if (els.tempTtlOpt60) els.tempTtlOpt60.textContent = t.tempTtl60;
+
+    state.capture.isTemp = false;
+    state.capture.ttlDays = 30;
+    if (els.captureTempStashToggle) els.captureTempStashToggle.checked = false;
+    if (els.captureTempTtlSelect) {
+      els.captureTempTtlSelect.value = "30";
+      els.captureTempTtlSelect.disabled = true;
+    }
+    els.captureCategorySelect.disabled = false;
+    els.captureGroupInput.disabled = false;
+    if (els.captureGroupToggleBtn) els.captureGroupToggleBtn.disabled = false;
 
     const rawUrl = window.location.href;
     const pageTitle = (document.title || "").trim();
@@ -2107,7 +2471,9 @@
   function validateCaptureSavable() {
     const hasTitle = Boolean(els.captureTitleInput.value.trim());
     const hasUrl = Boolean(els.captureUrlInput.value.trim());
-    const hasGroup = Boolean(state.capture.selectedGroupId || state.capture.newGroupName);
+    const hasGroup =
+      Boolean(state.capture.isTemp) ||
+      Boolean(state.capture.selectedGroupId || state.capture.newGroupName);
     const hasDup = Boolean(state.capture.duplicate);
 
     els.saveCaptureBtn.disabled = !hasTitle || !hasUrl || !hasGroup || hasDup;
@@ -2361,16 +2727,42 @@
     }
   });
 
+  if (els.captureTempStashToggle) {
+    els.captureTempStashToggle.addEventListener("change", () => {
+      const isTemp = Boolean(els.captureTempStashToggle.checked);
+      state.capture.isTemp = isTemp;
+      els.captureCategorySelect.disabled = isTemp;
+      els.captureGroupInput.disabled = isTemp;
+      if (els.captureGroupToggleBtn) els.captureGroupToggleBtn.disabled = isTemp;
+      if (els.captureTempTtlSelect) els.captureTempTtlSelect.disabled = !isTemp;
+      if (isTemp) {
+        els.groupSuggestions.style.display = "none";
+        els.groupError.style.display = "none";
+        if (els.groupCreateHint) els.groupCreateHint.style.display = "none";
+      }
+      validateCaptureSavable();
+    });
+  }
+
+  if (els.captureTempTtlSelect) {
+    els.captureTempTtlSelect.addEventListener("change", () => {
+      const parsed = Number(els.captureTempTtlSelect.value);
+      state.capture.ttlDays = Number.isFinite(parsed) ? parsed : 30;
+    });
+  }
+
   // Save Capture Submission
   els.saveCaptureBtn.addEventListener("click", async () => {
     const title = els.captureTitleInput.value.trim();
     const url = els.captureUrlInput.value.trim();
-    const groupId = state.capture.selectedGroupId;
-    const groupName = state.capture.newGroupName || els.captureGroupInput.value.trim();
-    const categoryId = state.capture.selectedCategoryId;
+    const isTemp = Boolean(state.capture.isTemp);
+    const ttlDays = Number(els.captureTempTtlSelect?.value || state.capture.ttlDays || 30);
+    const groupId = isTemp ? "" : state.capture.selectedGroupId;
+    const groupName = isTemp ? "" : (state.capture.newGroupName || els.captureGroupInput.value.trim());
+    const categoryId = isTemp ? "" : state.capture.selectedCategoryId;
     const badge = state.capture.selectedTag || els.customTagInput.value.trim();
 
-    if (!title || !url || (!groupId && !groupName)) return;
+    if (!title || !url || (!isTemp && !groupId && !groupName)) return;
 
     try {
       els.saveCaptureBtn.disabled = true;
@@ -2381,11 +2773,24 @@
         groupId,
         groupName,
         categoryId,
-        badge
+        badge,
+        isTemp,
+        ttlDays
       });
 
       if (resp?.success) {
-        if (resp.createdGroup && state.data?.groups) {
+        if (
+          resp.createdCategory &&
+          state.data?.categories &&
+          !state.data.categories.some((c) => c && c.id === resp.createdCategory.id)
+        ) {
+          state.data.categories.push(resp.createdCategory);
+        }
+        if (
+          resp.createdGroup &&
+          state.data?.groups &&
+          !state.data.groups.some((g) => g && g.id === resp.createdGroup.id)
+        ) {
           state.data.groups.push(resp.createdGroup);
         }
         if (resp.link && state.data?.links) {
@@ -2421,6 +2826,7 @@
     state.query = e.target.value;
     state.selectedIndex = 0;
     els.clearBtn.style.display = state.query ? "flex" : "none";
+    updateEnvFilterUI();
     renderStream();
   });
 
@@ -2429,6 +2835,7 @@
     els.searchInput.value = "";
     els.clearBtn.style.display = "none";
     state.selectedIndex = 0;
+    updateEnvFilterUI();
     renderStream();
     els.searchInput.focus();
   });
@@ -2480,6 +2887,20 @@
     }
 
     if (els.searchView.style.display === "flex") {
+      // On macOS, Option+E triggers the OS acute-accent dead key (`´`), so use Ctrl+E on Mac
+      // and Alt+E on Windows/Linux (while also allowing Ctrl+E everywhere).
+      const isKeyE = String(e.key || "").toLowerCase() === "e" || e.code === "KeyE";
+      const isEnvCycleShortcut = isMac
+        ? (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && isKeyE)
+        : ((e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && isKeyE) ||
+           (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && isKeyE));
+
+      if (isEnvCycleShortcut) {
+        e.preventDefault();
+        cycleEnvFilter();
+        return;
+      }
+
       if (e.key === "ArrowDown") {
         e.preventDefault();
         if (state.items.length > 0) {
@@ -2519,6 +2940,7 @@
       // 2. Set isOpen
       state.isOpen = true;
       state.scope = "all";
+      state.envFilter = "ALL";
       state.query = "";
       state.selectedIndex = 0;
       els.searchInput.value = "";
@@ -2561,8 +2983,9 @@
         els.clearBtn.style.display = "flex";
       }
 
-      // 7. Update scope labels
+      // 7. Update scope & environment filter labels
       updateScopeLabels();
+      updateEnvFilterUI();
 
       // 8. Render stream
       renderStream();
@@ -2585,6 +3008,8 @@
 
   function closeOverlay() {
     state.isOpen = false;
+    state.envFilter = "ALL";
+    updateEnvFilterUI();
     host.style.display = "none";
     if (state.previousActiveElement && typeof state.previousActiveElement.focus === "function") {
       try {
@@ -2599,6 +3024,7 @@
         state.query = initialQuery;
         els.searchInput.value = initialQuery;
         els.clearBtn.style.display = "flex";
+        updateEnvFilterUI();
         renderStream();
       } else {
         toggleScope();
@@ -2625,6 +3051,7 @@
       state.query = initialQuery;
       els.searchInput.value = initialQuery;
       els.clearBtn.style.display = "flex";
+      updateEnvFilterUI();
       renderStream();
       return { success: true, state: "updated" };
     }
@@ -2649,7 +3076,10 @@
     closeOverlay,
     toggleOverlay,
     handleMessage: handleOverlayMessage,
-    getState: () => state
+    getState: () => state,
+    setEnvFilter,
+    cycleEnvFilter,
+    parseEnvQueryToken
   };
 
   // Background runtime messaging listener
