@@ -13,8 +13,14 @@ const statusDot = document.getElementById('status-dot');
 const statusPill = document.getElementById('status-pill');
 const pageTitle = document.getElementById('page-title');
 const langBtn = document.getElementById('lang-btn');
+const snoozeLabel = document.getElementById('snooze-label');
+const snoozeSelect = document.getElementById('snooze-select');
+const snoozeBanner = document.getElementById('snooze-banner');
+const snoozeBannerText = document.getElementById('snooze-banner-text');
+const unmuteBtn = document.getElementById('unmute-btn');
 const retentionLabel = document.getElementById('retention-label');
 const retentionSelect = document.getElementById('retention-select');
+const refreshBtn = document.getElementById('refresh-btn');
 const pruneBtn = document.getElementById('prune-btn');
 const exportBtn = document.getElementById('export-btn');
 const clearBtn = document.getElementById('clear-btn');
@@ -62,12 +68,26 @@ function applyTranslations() {
   document.title = t('dashboardTitle');
   pageTitle.textContent = t('dashboardTitle');
   langBtn.textContent = currentLang.toUpperCase();
+  snoozeLabel.textContent = t('snoozeLabel');
+  unmuteBtn.textContent = t('snoozeUnmute');
+  const snoozeLabels = {
+    '0': t('snoozeOff'),
+    '15': t('snooze15m'),
+    '30': t('snooze30m'),
+    '60': t('snooze1h'),
+    '120': t('snooze2h'),
+    '-1': t('snoozeForever')
+  };
+  for (const opt of snoozeSelect.options) {
+    if (snoozeLabels[opt.value]) opt.textContent = snoozeLabels[opt.value];
+  }
   retentionLabel.textContent = t('retentionLabel');
 
   for (const opt of retentionSelect.options) {
     opt.textContent = `${opt.value}${t('daysSuffix')}`;
   }
 
+  refreshBtn.textContent = t('btnRefresh');
   pruneBtn.textContent = t('btnPrune');
   exportBtn.textContent = t('btnExport');
   clearBtn.textContent = t('btnClearAll');
@@ -313,6 +333,26 @@ function renderLogItems(items) {
   }
 }
 
+function renderSnooze(mutedUntil) {
+  const val = Number(mutedUntil) || 0;
+  if (val === -1) {
+    snoozeSelect.value = '-1';
+    snoozeBannerText.textContent = t('snoozeActiveForever');
+    snoozeBanner.classList.remove('hidden');
+    return;
+  }
+  if (val > Date.now()) {
+    const d = new Date(val);
+    const pad = (n) => String(n).padStart(2, '0');
+    const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    snoozeBannerText.textContent = `${t('snoozeActiveUntilPrefix')}${hhmm}${t('snoozeActiveUntilSuffix')}`;
+    snoozeBanner.classList.remove('hidden');
+    return;
+  }
+  snoozeSelect.value = '0';
+  snoozeBanner.classList.add('hidden');
+}
+
 async function init() {
   try {
     const res = await ext.runtime.sendMessage({ type: 'GET_DASHBOARD' });
@@ -322,6 +362,7 @@ async function init() {
       if (res.settings?.retentionDays) {
         retentionSelect.value = String(res.settings.retentionDays);
       }
+      renderSnooze(res.settings?.mutedUntil);
     }
   } catch (err) {
     console.error('Init failed:', err);
@@ -331,6 +372,31 @@ async function init() {
   await refreshStats();
   await refreshLogs();
 }
+
+snoozeSelect.addEventListener('change', async () => {
+  const mins = Number(snoozeSelect.value);
+  let mutedUntil = 0;
+  if (mins === -1) mutedUntil = -1;
+  else if (mins > 0) mutedUntil = Date.now() + mins * 60 * 1000;
+  await ext.runtime.sendMessage({
+    type: 'UPDATE_SETTINGS',
+    settings: { mutedUntil }
+  });
+  renderSnooze(mutedUntil);
+});
+
+unmuteBtn.addEventListener('click', async () => {
+  await ext.runtime.sendMessage({
+    type: 'UPDATE_SETTINGS',
+    settings: { mutedUntil: 0 }
+  });
+  renderSnooze(0);
+});
+
+refreshBtn.addEventListener('click', async () => {
+  await refreshStats();
+  await refreshLogs();
+});
 
 langBtn.addEventListener('click', async () => {
   const nextLang = currentLang === 'ja' ? 'en' : 'ja';
@@ -437,9 +503,12 @@ ext.storage.onChanged.addListener(async (changes) => {
     currentState = changes.wsState.newValue;
     renderStatus(currentState);
   }
-  if (changes.settings?.newValue?.lang) {
-    currentLang = i18n.normalizeLang(changes.settings.newValue.lang);
-    applyTranslations();
+  if (changes.settings?.newValue) {
+    if (changes.settings.newValue.lang) {
+      currentLang = i18n.normalizeLang(changes.settings.newValue.lang);
+      applyTranslations();
+    }
+    renderSnooze(changes.settings.newValue.mutedUntil);
   }
   if (changes.lastLogUpdatedAt) {
     await refreshStats();

@@ -1,6 +1,6 @@
 {
   "name": "@powerless-toy/message-center",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Cross-browser extension for receiving backend WebSocket log notifications with focus-aware routing and anti-flood aggregation.",

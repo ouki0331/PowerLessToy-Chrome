@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { buildTarget } from "../scripts/build-extension.js";
 import { createTestServer } from "../scripts/test-server.mjs";
 
@@ -81,4 +82,64 @@ test("zero-dependency test server handles WebSocket ping/pong and HTTP /notify b
   } finally {
     await instance.close();
   }
+});
+
+test("LogDB fallback supports upsert, query filtering, stats, and pruning", async () => {
+  const mem = {};
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    chrome: {
+      storage: {
+        local: {
+          async get(key) {
+            return { [key]: mem[key] };
+          },
+          async set(obj) {
+            Object.assign(mem, obj);
+          }
+        }
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  const code = fs.readFileSync(path.join(appDir, "src/common/log-db.js"), "utf8");
+  vm.runInNewContext(code, sandbox);
+
+  const now = Date.now();
+  await sandbox.LogDB.upsertLog({
+    historyId: "h1",
+    level: "error",
+    source: "nginx-gateway",
+    title: "502 Bad Gateway",
+    message: "upstream refused",
+    path: "/var/log/nginx/error.log:10",
+    timestamp: now - 1000
+  });
+  await sandbox.LogDB.upsertLog({
+    historyId: "h2",
+    level: "warning",
+    source: "php-fpm",
+    title: "Slow Query",
+    message: "took 3.2s",
+    path: "/var/log/php/slow.log:22",
+    timestamp: now - 10 * 24 * 60 * 60 * 1000
+  });
+
+  const statsBefore = await sandbox.LogDB.getStats();
+  assert.equal(statsBefore.counts.total, 2);
+  assert.equal(statsBefore.counts.error, 1);
+  assert.deepEqual(Array.from(statsBefore.sources), ["nginx-gateway", "php-fpm"]);
+
+  const filtered = await sandbox.LogDB.queryLogs({ level: "error_group", keyword: "502" });
+  assert.equal(filtered.totalMatched, 1);
+  assert.equal(filtered.items[0].historyId, "h1");
+
+  const pruned = await sandbox.LogDB.pruneLogs({ retentionDays: 7 });
+  assert.equal(pruned.deleted, 1);
+
+  const afterPrune = await sandbox.LogDB.queryLogs({});
+  assert.equal(afterPrune.totalMatched, 1);
+  assert.equal(afterPrune.items[0].historyId, "h1");
 });

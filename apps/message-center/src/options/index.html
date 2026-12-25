@@ -17,6 +17,17 @@
       <div class="topbar-actions">
         <button id="lang-btn" class="btn" type="button" title="Switch JA / EN">JA</button>
         <label class="retention-box">
+          <span id="snooze-label">Mute Alerts</span>
+          <select id="snooze-select">
+            <option value="0">Off</option>
+            <option value="15">15m</option>
+            <option value="30">30m</option>
+            <option value="60">1h</option>
+            <option value="120">2h</option>
+            <option value="-1">Until resumed</option>
+          </select>
+        </label>
+        <label class="retention-box">
           <span id="retention-label">Retention</span>
           <select id="retention-select">
             <option value="1">1</option>
@@ -26,12 +37,17 @@
             <option value="30">30</option>
           </select>
         </label>
+        <button id="refresh-btn" class="btn" type="button">Refresh</button>
         <button id="prune-btn" class="btn" type="button">Prune Old</button>
         <button id="export-btn" class="btn" type="button">Export JSON</button>
         <button id="clear-btn" class="btn btn-danger" type="button">Clear All</button>
       </div>
     </header>
 
+    <div id="snooze-banner" class="snooze-banner hidden">
+      <span id="snooze-banner-text"></span>
+      <button id="unmute-btn" class="btn btn-sm" type="button">Unmute</button>
+    </div>
     <div id="error-banner" class="error-banner hidden"></div>
 
     <section class="stats-grid">

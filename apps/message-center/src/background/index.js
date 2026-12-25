@@ -6,6 +6,7 @@ if (typeof globalThis.LogDB === 'undefined' && typeof importScripts === 'functio
 }
 
 const ext = globalThis.browser ?? globalThis.chrome;
+const isFirefoxBrowserApi = typeof globalThis.browser !== 'undefined' && globalThis.browser?.runtime === ext.runtime;
 const sessionStorageArea = ext.storage.session ?? ext.storage.local;
 const i18n = globalThis.MessageCenterI18n;
 
@@ -19,12 +20,14 @@ const DEFAULT_SETTINGS = {
   osThrottleMs: 1500,
   retentionDays: 7,
   maxRecords: 20000,
+  mutedUntil: 0,
   lang: i18n ? i18n.detectDefaultLang() : 'ja'
 };
 
 const ALARM_WATCHDOG = 'ws-watchdog';
 const ALARM_RECONNECT = 'ws-reconnect';
 const ALARM_PRUNE = 'log-prune';
+const ALARM_MUTE_EXPIRE = 'mute-expire';
 const HEARTBEAT_INTERVAL_MS = 20000;
 const PONG_TIMEOUT_MS = 65000;
 
@@ -70,6 +73,15 @@ ext.alarms.onAlarm.addListener(async (alarm) => {
     await runLogPrune(settings);
     return;
   }
+  if (alarm.name === ALARM_MUTE_EXPIRE) {
+    const settings = await getSettings();
+    if (settings.mutedUntil > 0 && Date.now() >= settings.mutedUntil) {
+      await saveSettings({ mutedUntil: 0 });
+      const state = await getState();
+      await updateBadge(state.status);
+    }
+    return;
+  }
   if (alarm.name === ALARM_WATCHDOG || alarm.name === ALARM_RECONNECT) {
     const settings = await getSettings();
     if (!settings.enabled) {
@@ -87,15 +99,23 @@ ext.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
+async function runMessageSafe(message) {
+  try {
+    const result = await handleRuntimeMessage(message);
+    return { ok: true, ...result };
+  } catch (err) {
+    console.error('[Message Error]', err);
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
 ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (isFirefoxBrowserApi) {
+    return runMessageSafe(message);
+  }
   (async () => {
-    try {
-      const result = await handleRuntimeMessage(message);
-      sendResponse({ ok: true, ...result });
-    } catch (err) {
-      console.error('[Message Error]', err);
-      sendResponse({ ok: false, error: err?.message || String(err) });
-    }
+    const response = await runMessageSafe(message);
+    sendResponse(response);
   })();
   return true;
 });
@@ -165,15 +185,37 @@ async function setStatus(status, extra = {}) {
   return patchState({ status, ...extra });
 }
 
+function isAlertsMuted(settings) {
+  const mutedUntil = Number(settings?.mutedUntil) || 0;
+  if (mutedUntil === -1) return true;
+  if (mutedUntil > 0 && Date.now() < mutedUntil) return true;
+  return false;
+}
+
+async function syncMuteAlarm(mutedUntil) {
+  try {
+    await ext.alarms.clear(ALARM_MUTE_EXPIRE);
+    if (mutedUntil > Date.now()) {
+      await ext.alarms.create(ALARM_MUTE_EXPIRE, { when: mutedUntil });
+    }
+  } catch (err) {
+    console.warn('[Alarms] mute-expire sync failed:', err);
+  }
+}
+
 async function updateBadge(status) {
   if (!ext.action) return;
+  const settings = await getSettings();
+  const muted = isAlertsMuted(settings);
   const badgeMap = {
     connected: { text: 'ON', color: '#16a34a' },
     connecting: { text: '...', color: '#d97706' },
     disconnected: { text: 'OFF', color: '#dc2626' },
     paused: { text: '||', color: '#64748b' }
   };
-  const cfg = badgeMap[status] || badgeMap.disconnected;
+  const cfg = muted && status !== 'paused'
+    ? { text: 'Zzz', color: '#7c3aed' }
+    : (badgeMap[status] || badgeMap.disconnected);
   try {
     await ext.action.setBadgeText({ text: cfg.text });
     await ext.action.setBadgeBackgroundColor({ color: cfg.color });
@@ -445,7 +487,14 @@ async function processNotification(item) {
   };
 
   await recordHistory(record);
-  await routeNotification(record, settings);
+  if (!isAlertsMuted(settings)) {
+    await routeNotification(record, settings);
+  } else if (settings.mutedUntil > 0 && Date.now() >= settings.mutedUntil) {
+    await saveSettings({ mutedUntil: 0 });
+    const state = await getState();
+    await updateBadge(state.status);
+    await routeNotification(record, { ...settings, mutedUntil: 0 });
+  }
 }
 
 async function recordHistory(record) {
@@ -666,6 +715,11 @@ async function handleRuntimeMessage(msg) {
       }
       if (prev.retentionDays !== next.retentionDays) {
         await runLogPrune(next);
+      }
+      if (prev.mutedUntil !== next.mutedUntil) {
+        await syncMuteAlarm(next.mutedUntil);
+        const state = await getState();
+        await updateBadge(state.status);
       }
       return { settings: next };
     }

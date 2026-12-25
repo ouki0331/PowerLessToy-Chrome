@@ -20,6 +20,11 @@ const antiFloodCheckbox = document.getElementById('anti-flood');
 const osFallbackCheckbox = document.getElementById('os-fallback');
 const labelAntiFlood = document.getElementById('label-anti-flood');
 const labelOsFallback = document.getElementById('label-os-fallback');
+const labelSnooze = document.getElementById('label-snooze');
+const snoozeSelect = document.getElementById('snooze-select');
+const snoozeBanner = document.getElementById('snooze-banner');
+const snoozeBannerText = document.getElementById('snooze-banner-text');
+const unmuteBtn = document.getElementById('unmute-btn');
 const testBtn = document.getElementById('test-btn');
 const tabAll = document.getElementById('tab-all');
 const clearBtn = document.getElementById('clear-btn');
@@ -38,11 +43,25 @@ function applyTranslations() {
   saveUrlBtn.textContent = t('btnSave');
   labelAntiFlood.textContent = t('toggleAntiFlood');
   labelOsFallback.textContent = t('toggleOsFallback');
+  labelSnooze.textContent = t('snoozeLabel');
+  unmuteBtn.textContent = t('snoozeUnmute');
+  const snoozeLabels = {
+    '0': t('snoozeOff'),
+    '15': t('snooze15m'),
+    '30': t('snooze30m'),
+    '60': t('snooze1h'),
+    '120': t('snooze2h'),
+    '-1': t('snoozeForever')
+  };
+  for (const opt of snoozeSelect.options) {
+    if (snoozeLabels[opt.value]) opt.textContent = snoozeLabels[opt.value];
+  }
   testBtn.textContent = t('btnTest');
   tabAll.textContent = t('filterAll');
   clearBtn.textContent = t('btnClear');
   if (currentSettings) {
     toggleBtn.textContent = currentSettings.enabled ? t('btnPause') : t('btnResume');
+    renderSnooze(currentSettings.mutedUntil);
   }
   if (currentState) {
     renderState(currentState);
@@ -65,6 +84,24 @@ async function loadDashboard() {
   }
 }
 
+function renderSnooze(mutedUntil) {
+  const val = Number(mutedUntil) || 0;
+  if (val === -1) {
+    snoozeSelect.value = '-1';
+    snoozeBannerText.textContent = t('snoozeActiveForever');
+    snoozeBanner.classList.remove('hidden');
+    return;
+  }
+  if (val > Date.now()) {
+    const endTime = formatTime(val).slice(0, 5);
+    snoozeBannerText.textContent = `${t('snoozeActiveUntilPrefix')}${endTime}${t('snoozeActiveUntilSuffix')}`;
+    snoozeBanner.classList.remove('hidden');
+    return;
+  }
+  snoozeSelect.value = '0';
+  snoozeBanner.classList.add('hidden');
+}
+
 function renderSettings(settings) {
   if (!settings) return;
   if (document.activeElement !== wsUrlInput) {
@@ -73,6 +110,7 @@ function renderSettings(settings) {
   antiFloodCheckbox.checked = Boolean(settings.antiFloodEnabled);
   osFallbackCheckbox.checked = Boolean(settings.osFallbackEnabled);
   toggleBtn.textContent = settings.enabled ? t('btnPause') : t('btnResume');
+  renderSnooze(settings.mutedUntil);
 }
 
 function renderState(state) {
@@ -246,6 +284,21 @@ antiFloodCheckbox.addEventListener('change', async () => {
 
 osFallbackCheckbox.addEventListener('change', async () => {
   await updateSettings({ osFallbackEnabled: osFallbackCheckbox.checked });
+});
+
+snoozeSelect.addEventListener('change', async () => {
+  const mins = Number(snoozeSelect.value);
+  let mutedUntil = 0;
+  if (mins === -1) {
+    mutedUntil = -1;
+  } else if (mins > 0) {
+    mutedUntil = Date.now() + mins * 60 * 1000;
+  }
+  await updateSettings({ mutedUntil });
+});
+
+unmuteBtn.addEventListener('click', async () => {
+  await updateSettings({ mutedUntil: 0 });
 });
 
 testBtn.addEventListener('click', async () => {

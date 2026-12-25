@@ -38,6 +38,21 @@
       </label>
       <button id="test-btn" class="btn btn-sm" type="button">Test Alert</button>
     </div>
+    <div class="snooze-row">
+      <label class="snooze-label" for="snooze-select" id="label-snooze">Mute Alerts</label>
+      <select id="snooze-select" class="snooze-select">
+        <option value="0">Off</option>
+        <option value="15">15m</option>
+        <option value="30">30m</option>
+        <option value="60">1h</option>
+        <option value="120">2h</option>
+        <option value="-1">Until resumed</option>
+      </select>
+    </div>
+    <div id="snooze-banner" class="snooze-banner hidden">
+      <span id="snooze-banner-text"></span>
+      <button id="unmute-btn" class="btn btn-sm" type="button">Unmute</button>
+    </div>
   </section>
 
   <section class="history-section">

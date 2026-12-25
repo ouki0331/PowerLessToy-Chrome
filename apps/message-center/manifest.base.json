@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PowerLessToy Message Center",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Receive backend WebSocket log alerts with focus-aware in-page toasts, anti-flood aggregation, 7-day log archive, and OS notifications.",
   "permissions": [
     "notifications",
