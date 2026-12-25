@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PowerLessToy Message Center · 异常日志面板</title>
+  <title>Message Center · Log Dashboard</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,45 +11,48 @@
     <header class="topbar">
       <div class="brand">
         <span id="status-dot" class="dot disconnected"></span>
-        <h1>Message Center · 异常日志面板</h1>
-        <span id="status-pill" class="status-pill">已断开</span>
+        <h1 id="page-title">Message Center · Log Dashboard</h1>
+        <span id="status-pill" class="status-pill">Disconnected</span>
       </div>
       <div class="topbar-actions">
+        <button id="lang-btn" class="btn" type="button" title="Switch JA / EN">JA</button>
         <label class="retention-box">
-          <span>保留周期</span>
+          <span id="retention-label">Retention</span>
           <select id="retention-select">
-            <option value="1">1 天</option>
-            <option value="3">3 天</option>
-            <option value="7" selected>7 天</option>
-            <option value="14">14 天</option>
-            <option value="30">30 天</option>
+            <option value="1">1</option>
+            <option value="3">3</option>
+            <option value="7" selected>7</option>
+            <option value="14">14</option>
+            <option value="30">30</option>
           </select>
         </label>
-        <button id="prune-btn" class="btn" type="button">清理过期</button>
-        <button id="export-btn" class="btn" type="button">导出 JSON</button>
-        <button id="clear-btn" class="btn btn-danger" type="button">清空全部</button>
+        <button id="prune-btn" class="btn" type="button">Prune Old</button>
+        <button id="export-btn" class="btn" type="button">Export JSON</button>
+        <button id="clear-btn" class="btn btn-danger" type="button">Clear All</button>
       </div>
     </header>
 
+    <div id="error-banner" class="error-banner hidden"></div>
+
     <section class="stats-grid">
       <div class="stat-card">
-        <div class="stat-label">累计保存日志</div>
+        <div id="stat-total-label" class="stat-label">Total Logs</div>
         <div id="stat-total" class="stat-value">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Critical / Error</div>
+        <div id="stat-error-label" class="stat-label">Critical / Error</div>
         <div id="stat-error" class="stat-value text-error">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Warning</div>
+        <div id="stat-warn-label" class="stat-label">Warning</div>
         <div id="stat-warn" class="stat-value text-warn">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Info</div>
+        <div id="stat-info-label" class="stat-label">Info</div>
         <div id="stat-info" class="stat-value text-info">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">预估存储占用 (IndexedDB)</div>
+        <div id="stat-size-label" class="stat-label">Est. Size (IndexedDB)</div>
         <div id="stat-size" class="stat-value stat-sm">0 KB</div>
       </div>
     </section>
@@ -59,45 +62,45 @@
         id="search-input"
         class="search-input"
         type="search"
-        placeholder="搜索标题、报错内容、日志路径或服务来源..."
+        placeholder="Search title, message, path, or source..."
         spellcheck="false"
       />
-      <select id="level-select" aria-label="按级别筛选">
-        <option value="all">全部级别</option>
+      <select id="level-select" aria-label="Filter by level">
+        <option value="all">All Levels</option>
         <option value="error_group">Error + Critical</option>
-        <option value="critical">仅 Critical</option>
-        <option value="error">仅 Error</option>
-        <option value="warning">仅 Warning</option>
-        <option value="info">仅 Info</option>
+        <option value="critical">Critical Only</option>
+        <option value="error">Error Only</option>
+        <option value="warning">Warning Only</option>
+        <option value="info">Info Only</option>
       </select>
-      <select id="source-select" aria-label="按来源筛选">
-        <option value="all">全部来源</option>
+      <select id="source-select" aria-label="Filter by source">
+        <option value="all">All Sources</option>
       </select>
-      <select id="time-select" aria-label="按时间范围筛选">
-        <option value="all">全部时间</option>
-        <option value="1h">最近 1 小时</option>
-        <option value="today">今天</option>
-        <option value="3d">最近 3 天</option>
-        <option value="7d" selected>最近 7 天</option>
+      <select id="time-select" aria-label="Filter by time range">
+        <option value="all">All Time</option>
+        <option value="1h">Last 1 Hour</option>
+        <option value="today">Today</option>
+        <option value="3d">Last 3 Days</option>
+        <option value="7d" selected>Last 7 Days</option>
       </select>
-      <button id="reset-filter-btn" class="btn" type="button">重置</button>
+      <button id="reset-filter-btn" class="btn" type="button">Reset</button>
     </section>
 
     <section class="list-header">
-      <span id="match-summary" class="match-summary">共 0 条匹配记录</span>
+      <span id="match-summary" class="match-summary">Matched: 0 logs</span>
       <div class="pagination">
-        <button id="prev-page-btn" class="btn btn-sm" type="button">上一页</button>
+        <button id="prev-page-btn" class="btn btn-sm" type="button">Prev</button>
         <span id="page-indicator" class="page-indicator">1 / 1</span>
-        <button id="next-page-btn" class="btn btn-sm" type="button">下一页</button>
+        <button id="next-page-btn" class="btn btn-sm" type="button">Next</button>
       </div>
     </section>
 
     <main id="log-list" class="log-list">
-      <div class="empty-state">暂无匹配的日志记录</div>
+      <div class="empty-state">No matching log entries found</div>
     </main>
   </div>
 
-  <script src="../common/log-db.js"></script>
+  <script src="../common/i18n.js"></script>
   <script src="index.js"></script>
 </body>
 </html>

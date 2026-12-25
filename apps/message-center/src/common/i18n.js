@@ -1,0 +1,161 @@
+(function initI18n(globalScope) {
+  const MESSAGES = {
+    ja: {
+      appTitle: 'Message Center',
+      dashboardTitle: 'Message Center · ログ監視パネル',
+      statusConnected: '接続中',
+      statusConnecting: '再接続中...',
+      statusDisconnected: '未接続',
+      statusPaused: '一時停止',
+      btnPanel: 'パネル ↗',
+      btnPause: '一時停止',
+      btnResume: '再開',
+      btnReconnect: '再接続',
+      btnSave: '保存',
+      btnSaved: '保存済み',
+      btnTest: 'テスト通知',
+      btnClear: 'クリア',
+      btnClearAll: 'すべて削除',
+      btnPrune: '期限切れ削除',
+      btnPruned: '削除済み',
+      btnNoExpired: '期限切れなし',
+      btnExport: 'JSON出力',
+      btnReset: 'リセット',
+      btnPrev: '前へ',
+      btnNext: '次へ',
+      btnCopy: 'コピー',
+      btnCopyPath: 'パスをコピー',
+      btnCopied: 'コピー済み ✓',
+      toggleAntiFlood: 'フラッド抑制',
+      toggleOsFallback: '非フォーカス時OS通知',
+      filterAll: 'すべて',
+      filterAllLevels: 'すべてのレベル',
+      filterErrorGroup: 'Error + Critical',
+      filterCriticalOnly: 'Critical のみ',
+      filterErrorOnly: 'Error のみ',
+      filterWarnOnly: 'Warning のみ',
+      filterInfoOnly: 'Info のみ',
+      filterAllSources: 'すべてのソース',
+      filterAllTime: '全期間',
+      filter1h: '直近 1 時間',
+      filterToday: '今日',
+      filter3d: '直近 3 日間',
+      filter7d: '直近 7 日間',
+      retentionLabel: '保存期間',
+      daysSuffix: '日間',
+      statTotal: '保存ログ総数',
+      statError: 'Critical / Error',
+      statWarn: 'Warning',
+      statInfo: 'Info',
+      statSize: '推定容量 (IndexedDB)',
+      searchPlaceholder: 'タイトル・メッセージ・パス・ソースで検索...',
+      matchSummaryPrefix: '該当件数: ',
+      matchSummarySuffix: ' 件',
+      emptyLogs: '該当するログ履歴はありません',
+      confirmClearAll: '保存されているすべてのログ履歴を削除しますか？',
+      errInvalidUrl: '無効な WebSocket URL です',
+      errConnectFailed: '接続に失敗しました（サーバー未起動の可能性があります）',
+      defaultTitle: 'バックエンド通知',
+      defaultPlainTitle: 'バックエンドメッセージ',
+      localTestTitle: 'ローカルテスト通知',
+      localTestMessage: 'フォーカス判定・通知表示・パスコピーの動作確認用テストログです。',
+      osBatchTitlePrefix: 'バックエンド通知 ',
+      osBatchTitleSuffix: ' 件',
+      osLatestLabel: '最新',
+      osPathLabel: 'パス',
+      toastOverflowPrefix: '他 ',
+      toastOverflowSuffix: ' 件のアラートを折りたたみました（拡張アイコンから確認）'
+    },
+    en: {
+      appTitle: 'Message Center',
+      dashboardTitle: 'Message Center · Log Dashboard',
+      statusConnected: 'Connected',
+      statusConnecting: 'Connecting...',
+      statusDisconnected: 'Disconnected',
+      statusPaused: 'Paused',
+      btnPanel: 'Panel ↗',
+      btnPause: 'Pause',
+      btnResume: 'Resume',
+      btnReconnect: 'Reconnect',
+      btnSave: 'Save',
+      btnSaved: 'Saved',
+      btnTest: 'Test Alert',
+      btnClear: 'Clear',
+      btnClearAll: 'Clear All',
+      btnPrune: 'Prune Old',
+      btnPruned: 'Pruned',
+      btnNoExpired: 'Up to date',
+      btnExport: 'Export JSON',
+      btnReset: 'Reset',
+      btnPrev: 'Prev',
+      btnNext: 'Next',
+      btnCopy: 'Copy',
+      btnCopyPath: 'Copy Path',
+      btnCopied: 'Copied ✓',
+      toggleAntiFlood: 'Anti-flood',
+      toggleOsFallback: 'OS alert on blur',
+      filterAll: 'All',
+      filterAllLevels: 'All Levels',
+      filterErrorGroup: 'Error + Critical',
+      filterCriticalOnly: 'Critical Only',
+      filterErrorOnly: 'Error Only',
+      filterWarnOnly: 'Warning Only',
+      filterInfoOnly: 'Info Only',
+      filterAllSources: 'All Sources',
+      filterAllTime: 'All Time',
+      filter1h: 'Last 1 Hour',
+      filterToday: 'Today',
+      filter3d: 'Last 3 Days',
+      filter7d: 'Last 7 Days',
+      retentionLabel: 'Retention',
+      daysSuffix: ' days',
+      statTotal: 'Total Logs',
+      statError: 'Critical / Error',
+      statWarn: 'Warning',
+      statInfo: 'Info',
+      statSize: 'Est. Size (IndexedDB)',
+      searchPlaceholder: 'Search title, message, path, or source...',
+      matchSummaryPrefix: 'Matched: ',
+      matchSummarySuffix: ' logs',
+      emptyLogs: 'No matching log entries found',
+      confirmClearAll: 'Delete all stored log entries?',
+      errInvalidUrl: 'Invalid WebSocket URL',
+      errConnectFailed: 'Connection failed or server is not running',
+      defaultTitle: 'Backend Alert',
+      defaultPlainTitle: 'Backend Message',
+      localTestTitle: 'Local Test Alert',
+      localTestMessage: 'Test alert to verify focus-aware routing and one-click path copy.',
+      osBatchTitlePrefix: 'Received ',
+      osBatchTitleSuffix: ' backend alerts',
+      osLatestLabel: 'Latest',
+      osPathLabel: 'Path',
+      toastOverflowPrefix: '+ ',
+      toastOverflowSuffix: ' more alerts collapsed (open extension to view all)'
+    }
+  };
+
+  function detectDefaultLang() {
+    try {
+      const uiLang = (globalScope.navigator?.language || 'ja').toLowerCase();
+      return uiLang.startsWith('ja') ? 'ja' : 'en';
+    } catch {
+      return 'ja';
+    }
+  }
+
+  function normalizeLang(lang) {
+    return lang === 'en' ? 'en' : 'ja';
+  }
+
+  function t(lang, key) {
+    const dict = MESSAGES[normalizeLang(lang)] || MESSAGES.en;
+    return dict[key] ?? MESSAGES.en[key] ?? key;
+  }
+
+  globalScope.MessageCenterI18n = {
+    MESSAGES,
+    detectDefaultLang,
+    normalizeLang,
+    t
+  };
+})(globalThis);

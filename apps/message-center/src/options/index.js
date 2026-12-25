@@ -1,23 +1,30 @@
 const ext = globalThis.browser ?? globalThis.chrome;
+const i18n = globalThis.MessageCenterI18n;
 const PAGE_SIZE = 50;
-
-const STATUS_LABELS = {
-  connected: '已连接',
-  connecting: '连接中...',
-  disconnected: '已断开',
-  paused: '已暂停'
-};
 
 let currentPage = 1;
 let totalMatched = 0;
 let searchDebounceTimer = null;
+let currentLang = i18n.detectDefaultLang();
+let currentState = null;
+let currentSources = [];
 
 const statusDot = document.getElementById('status-dot');
 const statusPill = document.getElementById('status-pill');
+const pageTitle = document.getElementById('page-title');
+const langBtn = document.getElementById('lang-btn');
+const retentionLabel = document.getElementById('retention-label');
 const retentionSelect = document.getElementById('retention-select');
 const pruneBtn = document.getElementById('prune-btn');
 const exportBtn = document.getElementById('export-btn');
 const clearBtn = document.getElementById('clear-btn');
+const errorBanner = document.getElementById('error-banner');
+
+const statTotalLabel = document.getElementById('stat-total-label');
+const statErrorLabel = document.getElementById('stat-error-label');
+const statWarnLabel = document.getElementById('stat-warn-label');
+const statInfoLabel = document.getElementById('stat-info-label');
+const statSizeLabel = document.getElementById('stat-size-label');
 
 const statTotal = document.getElementById('stat-total');
 const statError = document.getElementById('stat-error');
@@ -36,6 +43,72 @@ const prevPageBtn = document.getElementById('prev-page-btn');
 const nextPageBtn = document.getElementById('next-page-btn');
 const pageIndicator = document.getElementById('page-indicator');
 const logList = document.getElementById('log-list');
+
+function t(key) {
+  return i18n.t(currentLang, key);
+}
+
+function showError(msg) {
+  if (!msg) {
+    errorBanner.classList.add('hidden');
+    return;
+  }
+  errorBanner.textContent = msg;
+  errorBanner.classList.remove('hidden');
+}
+
+function applyTranslations() {
+  document.documentElement.lang = currentLang;
+  document.title = t('dashboardTitle');
+  pageTitle.textContent = t('dashboardTitle');
+  langBtn.textContent = currentLang.toUpperCase();
+  retentionLabel.textContent = t('retentionLabel');
+
+  for (const opt of retentionSelect.options) {
+    opt.textContent = `${opt.value}${t('daysSuffix')}`;
+  }
+
+  pruneBtn.textContent = t('btnPrune');
+  exportBtn.textContent = t('btnExport');
+  clearBtn.textContent = t('btnClearAll');
+
+  statTotalLabel.textContent = t('statTotal');
+  statErrorLabel.textContent = t('statError');
+  statWarnLabel.textContent = t('statWarn');
+  statInfoLabel.textContent = t('statInfo');
+  statSizeLabel.textContent = t('statSize');
+
+  searchInput.placeholder = t('searchPlaceholder');
+  resetFilterBtn.textContent = t('btnReset');
+  prevPageBtn.textContent = t('btnPrev');
+  nextPageBtn.textContent = t('btnNext');
+
+  const levelLabels = {
+    all: t('filterAllLevels'),
+    error_group: t('filterErrorGroup'),
+    critical: t('filterCriticalOnly'),
+    error: t('filterErrorOnly'),
+    warning: t('filterWarnOnly'),
+    info: t('filterInfoOnly')
+  };
+  for (const opt of levelSelect.options) {
+    if (levelLabels[opt.value]) opt.textContent = levelLabels[opt.value];
+  }
+
+  const timeLabels = {
+    all: t('filterAllTime'),
+    '1h': t('filter1h'),
+    today: t('filterToday'),
+    '3d': t('filter3d'),
+    '7d': t('filter7d')
+  };
+  for (const opt of timeSelect.options) {
+    if (timeLabels[opt.value]) opt.textContent = timeLabels[opt.value];
+  }
+
+  syncSourceDropdown(currentSources);
+  renderStatus(currentState);
+}
 
 function computeSinceTs(timeFilter) {
   const now = Date.now();
@@ -66,16 +139,23 @@ function renderStatus(state) {
   if (!state) return;
   const st = state.status || 'disconnected';
   statusDot.className = `dot ${st}`;
-  statusPill.textContent = STATUS_LABELS[st] || st;
+  const statusKeyMap = {
+    connected: 'statusConnected',
+    connecting: 'statusConnecting',
+    disconnected: 'statusDisconnected',
+    paused: 'statusPaused'
+  };
+  statusPill.textContent = t(statusKeyMap[st] || 'statusDisconnected');
 }
 
 function syncSourceDropdown(sources) {
+  currentSources = sources;
   const prev = sourceSelect.value;
   sourceSelect.textContent = '';
 
   const allOpt = document.createElement('option');
   allOpt.value = 'all';
-  allOpt.textContent = '全部来源';
+  allOpt.textContent = t('filterAllSources');
   sourceSelect.appendChild(allOpt);
 
   for (const src of sources) {
@@ -93,39 +173,62 @@ function syncSourceDropdown(sources) {
 }
 
 async function refreshStats() {
-  const stats = await globalThis.LogDB.getStats();
-  statTotal.textContent = String(stats.counts.total);
-  statError.textContent = String(stats.counts.critical + stats.counts.error);
-  statWarn.textContent = String(stats.counts.warning);
-  statInfo.textContent = String(stats.counts.info);
-  statSize.textContent = formatBytes(stats.estimatedBytes);
-  syncSourceDropdown(stats.sources);
+  try {
+    const res = await ext.runtime.sendMessage({ type: 'GET_STATS' });
+    if (!res?.ok || !res.stats) {
+      throw new Error(res?.error || 'Failed to load stats');
+    }
+    const { counts, sources, estimatedBytes } = res.stats;
+    statTotal.textContent = String(counts.total);
+    statError.textContent = String(counts.critical + counts.error);
+    statWarn.textContent = String(counts.warning);
+    statInfo.textContent = String(counts.info);
+    statSize.textContent = formatBytes(estimatedBytes);
+    syncSourceDropdown(sources || []);
+    showError('');
+  } catch (err) {
+    console.error('Stats load failed:', err);
+    showError(`Stats error: ${err.message}`);
+  }
 }
 
 async function refreshLogs() {
-  const offset = (currentPage - 1) * PAGE_SIZE;
-  const result = await globalThis.LogDB.queryLogs({
-    level: levelSelect.value,
-    source: sourceSelect.value,
-    keyword: searchInput.value,
-    sinceTs: computeSinceTs(timeSelect.value),
-    limit: PAGE_SIZE,
-    offset
-  });
+  try {
+    const offset = (currentPage - 1) * PAGE_SIZE;
+    const res = await ext.runtime.sendMessage({
+      type: 'QUERY_LOGS',
+      query: {
+        level: levelSelect.value,
+        source: sourceSelect.value,
+        keyword: searchInput.value,
+        sinceTs: computeSinceTs(timeSelect.value),
+        limit: PAGE_SIZE,
+        offset
+      }
+    });
 
-  totalMatched = result.totalMatched;
-  const totalPages = Math.max(1, Math.ceil(totalMatched / PAGE_SIZE));
-  if (currentPage > totalPages) {
-    currentPage = totalPages;
-    return refreshLogs();
+    if (!res?.ok) {
+      throw new Error(res?.error || 'Failed to query logs');
+    }
+
+    totalMatched = res.totalMatched || 0;
+    const totalPages = Math.max(1, Math.ceil(totalMatched / PAGE_SIZE));
+    if (currentPage > totalPages) {
+      currentPage = totalPages;
+      return refreshLogs();
+    }
+
+    matchSummary.textContent = `${t('matchSummaryPrefix')}${totalMatched}${t('matchSummarySuffix')}`;
+    pageIndicator.textContent = `${currentPage} / ${totalPages}`;
+    prevPageBtn.disabled = currentPage <= 1;
+    nextPageBtn.disabled = currentPage >= totalPages;
+
+    renderLogItems(res.items || []);
+    showError('');
+  } catch (err) {
+    console.error('Logs load failed:', err);
+    showError(`Query error: ${err.message}`);
   }
-
-  matchSummary.textContent = `共 ${totalMatched} 条匹配记录`;
-  pageIndicator.textContent = `${currentPage} / ${totalPages}`;
-  prevPageBtn.disabled = currentPage <= 1;
-  nextPageBtn.disabled = currentPage >= totalPages;
-
-  renderLogItems(result.items);
 }
 
 function renderLogItems(items) {
@@ -133,7 +236,7 @@ function renderLogItems(items) {
   if (items.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.textContent = '暂无匹配的日志记录';
+    empty.textContent = t('emptyLogs');
     logList.appendChild(empty);
     return;
   }
@@ -155,7 +258,7 @@ function renderLogItems(items) {
 
     const title = document.createElement('span');
     title.className = 'log-title';
-    title.textContent = item.title || '后端日志告警';
+    title.textContent = item.title || t('defaultTitle');
 
     head.append(badge, sourceTag, title);
 
@@ -189,13 +292,13 @@ function renderLogItems(items) {
       const copyBtn = document.createElement('button');
       copyBtn.className = 'copy-btn';
       copyBtn.type = 'button';
-      copyBtn.textContent = '复制路径';
+      copyBtn.textContent = t('btnCopyPath');
       copyBtn.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(item.path);
-          copyBtn.textContent = '已复制 ✓';
+          copyBtn.textContent = t('btnCopied');
           setTimeout(() => {
-            copyBtn.textContent = '复制路径';
+            copyBtn.textContent = t('btnCopyPath');
           }, 1200);
         } catch (err) {
           console.error('Copy failed:', err);
@@ -214,7 +317,8 @@ async function init() {
   try {
     const res = await ext.runtime.sendMessage({ type: 'GET_DASHBOARD' });
     if (res?.ok) {
-      renderStatus(res.state);
+      currentState = res.state;
+      currentLang = i18n.normalizeLang(res.settings?.lang || currentLang);
       if (res.settings?.retentionDays) {
         retentionSelect.value = String(res.settings.retentionDays);
       }
@@ -223,9 +327,21 @@ async function init() {
     console.error('Init failed:', err);
   }
 
+  applyTranslations();
   await refreshStats();
   await refreshLogs();
 }
+
+langBtn.addEventListener('click', async () => {
+  const nextLang = currentLang === 'ja' ? 'en' : 'ja';
+  currentLang = nextLang;
+  await ext.runtime.sendMessage({
+    type: 'UPDATE_SETTINGS',
+    settings: { lang: nextLang }
+  });
+  applyTranslations();
+  await refreshLogs();
+});
 
 retentionSelect.addEventListener('change', async () => {
   const days = Number(retentionSelect.value) || 7;
@@ -239,24 +355,28 @@ retentionSelect.addEventListener('change', async () => {
 
 pruneBtn.addEventListener('click', async () => {
   const res = await ext.runtime.sendMessage({ type: 'PRUNE_LOGS' });
-  pruneBtn.textContent = res?.deleted ? `已清理 ${res.deleted} 条` : '无过期日志';
+  pruneBtn.textContent = res?.deleted ? `${t('btnPruned')} (${res.deleted})` : t('btnNoExpired');
   await refreshStats();
   await refreshLogs();
   setTimeout(() => {
-    pruneBtn.textContent = '清理过期';
+    pruneBtn.textContent = t('btnPrune');
   }, 1500);
 });
 
 exportBtn.addEventListener('click', async () => {
-  const result = await globalThis.LogDB.queryLogs({
-    level: levelSelect.value,
-    source: sourceSelect.value,
-    keyword: searchInput.value,
-    sinceTs: computeSinceTs(timeSelect.value),
-    limit: 20000,
-    offset: 0
+  const res = await ext.runtime.sendMessage({
+    type: 'QUERY_LOGS',
+    query: {
+      level: levelSelect.value,
+      source: sourceSelect.value,
+      keyword: searchInput.value,
+      sinceTs: computeSinceTs(timeSelect.value),
+      limit: 20000,
+      offset: 0
+    }
   });
-  const blob = new Blob([JSON.stringify(result.items, null, 2)], { type: 'application/json' });
+  if (!res?.ok) return;
+  const blob = new Blob([JSON.stringify(res.items || [], null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -266,7 +386,7 @@ exportBtn.addEventListener('click', async () => {
 });
 
 clearBtn.addEventListener('click', async () => {
-  if (!confirm('确定要清空所有已保存的历史日志吗？')) return;
+  if (!confirm(t('confirmClearAll'))) return;
   await ext.runtime.sendMessage({ type: 'CLEAR_HISTORY' });
   currentPage = 1;
   await refreshStats();
@@ -314,7 +434,12 @@ nextPageBtn.addEventListener('click', () => {
 
 ext.storage.onChanged.addListener(async (changes) => {
   if (changes.wsState) {
-    renderStatus(changes.wsState.newValue);
+    currentState = changes.wsState.newValue;
+    renderStatus(currentState);
+  }
+  if (changes.settings?.newValue?.lang) {
+    currentLang = i18n.normalizeLang(changes.settings.newValue.lang);
+    applyTranslations();
   }
   if (changes.lastLogUpdatedAt) {
     await refreshStats();

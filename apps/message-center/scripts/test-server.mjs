@@ -17,7 +17,7 @@ const SAMPLE_SOURCES = [
 const SAMPLE_TEMPLATES = [
   {
     level: "critical",
-    title: "容器 OOM 异常退出",
+    title: "Container OOM Exit (Exit 137)",
     messages: [
       "Container exited with code 137 (SIGKILL - Out of Memory).",
       "PHP-FPM master process terminated unexpectedly; upstream unavailable."
@@ -42,7 +42,7 @@ const SAMPLE_TEMPLATES = [
   },
   {
     level: "warning",
-    title: "慢查询 / 响应延迟警告",
+    title: "Slow Query / Latency Warning",
     messages: [
       "Slow query detected (3.82s): SELECT * FROM audit_logs WHERE created_at > ...",
       "Upstream response time exceeded threshold: 2.94s (limit 1.5s)",
@@ -51,7 +51,7 @@ const SAMPLE_TEMPLATES = [
   },
   {
     level: "info",
-    title: "容器健康状态变更",
+    title: "Container Health Status Changed",
     messages: [
       "Container restarted automatically and passed healthcheck.",
       "Log rotation completed; switched to new log file descriptor."
@@ -197,7 +197,7 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
       type: "notify",
       level: payload.level || "info",
       source: payload.source || "test-server",
-      title: payload.title || "测试告警",
+      title: payload.title || "Test Alert",
       message: payload.message || "",
       path: payload.path || "",
       id: payload.id || undefined,
@@ -239,7 +239,7 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
     const safeDuration = Math.max(200, Math.min(10000, Number(durationMs) || 1500));
     const stepMs = Math.floor(safeDuration / safeCount);
     const fixedSrc = pick(SAMPLE_SOURCES);
-    const fixedTitle = "Nginx 502 Bad Gateway (突发重复告警)";
+    const fixedTitle = "Nginx 502 Bad Gateway (Burst Alert)";
 
     for (let i = 0; i < safeCount; i++) {
       setTimeout(() => {
@@ -249,7 +249,7 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
               level: "error",
               source: fixedSrc.source,
               title: fixedTitle,
-              message: `第 ${i + 1}/${safeCount} 次上游连接失败: fastcgi://php-fpm:9000 refused`,
+              message: `Attempt ${i + 1}/${safeCount}: upstream fastcgi://php-fpm:9000 connection refused`,
               path: `${fixedSrc.pathPrefix}:${120 + i}`
             })
           );
@@ -370,8 +370,8 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
         type: "notify",
         level: "info",
         source: "message-center-server",
-        title: "WebSocket 连接成功",
-        message: `已连接到本地测试服务 ws://localhost:${port}`,
+        title: "WebSocket Connected",
+        message: `Connected to local test server at ws://localhost:${port}`,
         path: "",
         timestamp: Date.now()
       })
@@ -386,7 +386,6 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
 
       for (const frame of frames) {
         if (frame.opcode === 0x8) {
-          // Close frame
           try {
             socket.write(encodeFrame(Buffer.alloc(0), 0x8));
           } catch {}
@@ -394,7 +393,6 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
           return;
         }
         if (frame.opcode === 0x9) {
-          // WebSocket protocol ping -> pong
           try {
             socket.write(encodeFrame(frame.payload, 0xa));
           } catch {}
@@ -439,11 +437,11 @@ export function createTestServer({ port = DEFAULT_PORT, quiet = false } = {}) {
 
 function buildConsoleHtml(port) {
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PowerLessToy Message Center · 临时测试控制台</title>
+  <title>PowerLessToy Message Center · Test Console</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -546,60 +544,60 @@ function buildConsoleHtml(port) {
   </style>
 </head>
 <body>
-  <h1>PowerLessToy Message Center · 临时测试控制台</h1>
+  <h1>PowerLessToy Message Center · Test Console / テストコンソール</h1>
   <p class="subtitle">WebSocket: ws://localhost:${port} · HTTP API: POST http://localhost:${port}/notify</p>
 
   <div class="stats">
     <div class="stat-card">
-      <div class="stat-label">已连接插件客户端</div>
+      <div class="stat-label">Connected Clients / 接続中クライアント</div>
       <div id="stat-clients" class="stat-value">0</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">持续推送状态</div>
-      <div id="stat-stream" class="stat-value">已停止</div>
+      <div class="stat-label">Stream Status / 連続送信状態</div>
+      <div id="stat-stream" class="stat-value">Stopped</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">累计发送条数</div>
+      <div class="stat-label">Total Sent / 累計送信数</div>
       <div id="stat-total" class="stat-value">0</div>
     </div>
   </div>
 
   <div class="grid">
     <div class="panel">
-      <h2>1. 持续推送 & 高频风暴测试</h2>
+      <h2>1. Stream &amp; Burst Tests / 連続・バースト送信テスト</h2>
       <div class="row">
-        <label style="font-size:12px;color:#94a3b8;">发送间隔:</label>
+        <label style="font-size:12px;color:#94a3b8;">Interval:</label>
         <select id="stream-interval">
-          <option value="300">每 300ms（极高频）</option>
-          <option value="800">每 800ms（高频）</option>
-          <option value="1500" selected>每 1.5 秒（常规）</option>
-          <option value="4000">每 4 秒（低频）</option>
+          <option value="300">300ms (Ultra High)</option>
+          <option value="800">800ms (High)</option>
+          <option value="1500" selected>1.5s (Normal)</option>
+          <option value="4000">4.0s (Low)</option>
         </select>
-        <button id="btn-stream-start" class="primary">开始持续随机推送</button>
-        <button id="btn-stream-stop" class="danger">停止</button>
+        <button id="btn-stream-start" class="primary">Start Stream / 連続送信開始</button>
+        <button id="btn-stream-stop" class="danger">Stop / 停止</button>
       </div>
 
       <div class="row">
-        <button id="btn-burst-dup" class="warning">突发同源风暴 (15条 / 1秒)</button>
-        <button id="btn-burst-rand" class="danger">随机高频风暴 (25条 / 2秒)</button>
+        <button id="btn-burst-dup" class="warning">Duplicate Burst (15 / 1s)</button>
+        <button id="btn-burst-rand" class="danger">Random Burst (25 / 2s)</button>
       </div>
       <p class="hint">
-        • <b>同源风暴</b>：测试相同告警在 3 秒窗口内合并计数 (×N)，不刷屏。<br />
-        • <b>随机风暴</b>：测试页面最多叠放 5 条 Toast，超出自动折叠。
+        • <b>Duplicate Burst</b>: verifies 3s dedup merging (×N badge).<br />
+        • <b>Random Burst</b>: verifies max 5 visible toasts and overflow folding.
       </p>
 
       <div class="row">
-        <button id="btn-delay-single">延迟 4 秒发单条（切去终端测系统通知）</button>
-        <button id="btn-delay-burst">延迟 4 秒发风暴（测系统通知节流聚合）</button>
+        <button id="btn-delay-single">Delayed Single (4s · Unfocused OS Test)</button>
+        <button id="btn-delay-burst">Delayed Burst (4s · OS Throttle Test)</button>
       </div>
-      <p class="hint">点击后立刻切到终端或桌面让浏览器失焦，4 秒后会触发 OS 系统通知。</p>
+      <p class="hint">Click and switch focus to a terminal/desktop within 4 seconds to test OS notifications.</p>
     </div>
 
     <div class="panel">
-      <h2>2. 自定义单条消息</h2>
+      <h2>2. Custom Single Alert / カスタム単発送信</h2>
       <div class="row">
         <div class="field" style="flex:1;">
-          <label>级别 (level)</label>
+          <label>Level</label>
           <select id="f-level">
             <option value="error">error</option>
             <option value="critical">critical</option>
@@ -608,31 +606,31 @@ function buildConsoleHtml(port) {
           </select>
         </div>
         <div class="field" style="flex:1;">
-          <label>来源 (source)</label>
+          <label>Source</label>
           <input id="f-source" value="php-fpm-app" />
         </div>
       </div>
       <div class="field">
-        <label>标题 (title)</label>
+        <label>Title</label>
         <input id="f-title" value="PHP Fatal Error" />
       </div>
       <div class="field">
-        <label>内容 (message)</label>
+        <label>Message</label>
         <textarea id="f-message">Uncaught PDOException: SQLSTATE[HY000] [2002] Connection refused</textarea>
       </div>
       <div class="field">
-        <label>日志路径 (path)</label>
+        <label>Log Path</label>
         <input id="f-path" value="/mnt/wsl/docker/php-app/storage/logs/laravel.log:214" />
       </div>
       <div class="row">
-        <button id="btn-send-custom" class="primary">发送自定义消息</button>
-        <button id="btn-send-random">发送 1 条随机日志</button>
+        <button id="btn-send-custom" class="primary">Send Custom / 送信</button>
+        <button id="btn-send-random">Send Random / ランダム1件</button>
       </div>
     </div>
   </div>
 
   <div class="panel">
-    <h2>最近发送记录（服务端视角）</h2>
+    <h2>Recent Dispatched Logs (Server View) / サーバー送信履歴</h2>
     <div id="feed" class="feed"></div>
   </div>
 
@@ -655,7 +653,7 @@ function buildConsoleHtml(port) {
         cEl.className = 'stat-value ' + (data.clients > 0 ? 'ok' : 'warn');
 
         const sEl = document.getElementById('stat-stream');
-        sEl.textContent = data.streamRunning ? ('运行中 (' + data.streamIntervalMs + 'ms)') : '已停止';
+        sEl.textContent = data.streamRunning ? ('Running (' + data.streamIntervalMs + 'ms)') : 'Stopped';
         sEl.className = 'stat-value ' + (data.streamRunning ? 'ok' : '');
 
         document.getElementById('stat-total').textContent = data.totalSent;

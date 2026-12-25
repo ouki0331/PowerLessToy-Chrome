@@ -1,9 +1,13 @@
+if (typeof globalThis.MessageCenterI18n === 'undefined' && typeof importScripts === 'function') {
+  importScripts('../common/i18n.js');
+}
 if (typeof globalThis.LogDB === 'undefined' && typeof importScripts === 'function') {
   importScripts('../common/log-db.js');
 }
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const sessionStorageArea = ext.storage.session ?? ext.storage.local;
+const i18n = globalThis.MessageCenterI18n;
 
 const DEFAULT_SETTINGS = {
   wsUrl: 'ws://localhost:8080',
@@ -14,7 +18,8 @@ const DEFAULT_SETTINGS = {
   osFallbackEnabled: true,
   osThrottleMs: 1500,
   retentionDays: 7,
-  maxRecords: 20000
+  maxRecords: 20000,
+  lang: i18n ? i18n.detectDefaultLang() : 'ja'
 };
 
 const ALARM_WATCHDOG = 'ws-watchdog';
@@ -27,12 +32,17 @@ let socket = null;
 let heartbeatTimer = null;
 let reconnectTimer = null;
 let lastPongAt = 0;
+let legacyMigrationDone = false;
 
-// Short-lived in-memory caches for active burst handling (persisted history lives in storage.local)
-const recentDedupMap = new Map(); // dedupKey -> { historyId, count, lastSeenAt }
+// Short-lived in-memory caches for active burst handling (persistent logs live in IndexedDB)
+const recentDedupMap = new Map();
 let osThrottleTimer = null;
 let osLastSentAt = 0;
 let osPendingBatch = [];
+
+function t(lang, key) {
+  return i18n ? i18n.t(lang, key) : key;
+}
 
 // ---------------------------------------------------------------------------
 // Top-level synchronous listener registration (required for MV3 Service Worker)
@@ -40,6 +50,7 @@ let osPendingBatch = [];
 ext.runtime.onInstalled.addListener(async () => {
   const settings = await getSettings();
   await ext.storage.local.set({ settings });
+  await migrateLegacyHistory();
   await ensureWatchdogAlarm();
   await runLogPrune(settings);
   await connect();
@@ -47,6 +58,7 @@ ext.runtime.onInstalled.addListener(async () => {
 
 ext.runtime.onStartup.addListener(async () => {
   const settings = await getSettings();
+  await migrateLegacyHistory();
   await ensureWatchdogAlarm();
   await runLogPrune(settings);
   await connect();
@@ -97,8 +109,27 @@ ext.notifications.onClicked.addListener(async (notificationId) => {
 });
 
 // ---------------------------------------------------------------------------
-// Storage & State Helpers
+// Storage, Legacy Migration & State Helpers
 // ---------------------------------------------------------------------------
+async function migrateLegacyHistory() {
+  if (legacyMigrationDone) return;
+  legacyMigrationDone = true;
+  try {
+    const { history } = await ext.storage.local.get('history');
+    if (Array.isArray(history) && history.length > 0) {
+      for (const item of history) {
+        if (item && item.historyId) {
+          await globalThis.LogDB.upsertLog(item);
+        }
+      }
+      await ext.storage.local.remove('history');
+      await ext.storage.local.set({ lastLogUpdatedAt: Date.now() });
+    }
+  } catch (err) {
+    console.warn('[LogDB] legacy migration skipped:', err);
+  }
+}
+
 async function getSettings() {
   const { settings } = await ext.storage.local.get('settings');
   return { ...DEFAULT_SETTINGS, ...(settings || {}) };
@@ -204,7 +235,7 @@ async function connect() {
   try {
     ws = new WebSocket(settings.wsUrl);
   } catch (err) {
-    await setStatus('disconnected', { lastError: `无效地址: ${err.message}` });
+    await setStatus('disconnected', { lastError: `${t(settings.lang, 'errInvalidUrl')}: ${err.message}` });
     await scheduleReconnect();
     return;
   }
@@ -230,7 +261,8 @@ async function connect() {
 
   ws.onerror = async () => {
     if (socket !== ws) return;
-    await patchState({ lastError: '连接失败或服务端未启动' });
+    const latestSettings = await getSettings();
+    await patchState({ lastError: t(latestSettings.lang, 'errConnectFailed') });
   };
 
   ws.onclose = async () => {
@@ -317,7 +349,7 @@ async function scheduleReconnect() {
   try {
     await ext.alarms.create(ALARM_RECONNECT, { delayInMinutes: 0.5 });
   } catch {
-    // Firefox/Chrome fallback: watchdog alarm will still wake every 1 min
+    // Watchdog alarm still wakes every 1 min
   }
 }
 
@@ -333,18 +365,18 @@ function normalizeLevel(raw) {
 }
 
 async function handleSocketPayload(rawData) {
+  const settings = await getSettings();
   const text = typeof rawData === 'string' ? rawData : String(rawData ?? '');
   let parsed = null;
 
   try {
     parsed = JSON.parse(text);
   } catch {
-    // Plain text fallback
     await processNotification({
       id: null,
       level: 'info',
       source: 'backend',
-      title: '后端消息',
+      title: t(settings.lang, 'defaultPlainTitle'),
       message: text,
       path: '',
       timestamp: Date.now()
@@ -369,7 +401,7 @@ async function handleSocketPayload(rawData) {
     id: parsed.id ? String(parsed.id) : null,
     level: normalizeLevel(parsed.level),
     source: parsed.source ? String(parsed.source) : 'backend',
-    title: parsed.title ? String(parsed.title) : '后端日志告警',
+    title: parsed.title ? String(parsed.title) : t(settings.lang, 'defaultTitle'),
     message: parsed.message != null ? String(parsed.message) : text,
     path: parsed.path ? String(parsed.path) : '',
     timestamp: typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now()
@@ -381,7 +413,6 @@ async function processNotification(item) {
   const now = Date.now();
   const dedupKey = item.id || `${item.source}|${item.level}|${item.title}`;
 
-  // Prune stale dedup entries
   for (const [key, entry] of recentDedupMap.entries()) {
     if (now - entry.lastSeenAt > Math.max(settings.dedupWindowMs * 4, 15000)) {
       recentDedupMap.delete(key);
@@ -444,7 +475,7 @@ async function routeNotification(record, settings) {
   try {
     const win = await ext.windows.getLastFocused({ populate: true });
     if (win && win.focused && Array.isArray(win.tabs)) {
-      const tab = win.tabs.find((t) => t.active);
+      const tab = win.tabs.find((tabItem) => tabItem.active);
       if (tab && tab.id && isInjectableUrl(tab.url)) {
         activeTab = tab;
       }
@@ -467,7 +498,13 @@ async function routeNotification(record, settings) {
             message: record.message,
             path: record.path,
             count: record.count,
-            maxVisible: settings.maxVisibleToasts
+            maxVisible: settings.maxVisibleToasts,
+            labels: {
+              copyPath: t(settings.lang, 'btnCopyPath'),
+              copied: t(settings.lang, 'btnCopied'),
+              overflowPrefix: t(settings.lang, 'toastOverflowPrefix'),
+              overflowSuffix: t(settings.lang, 'toastOverflowSuffix')
+            }
           }
         ]
       });
@@ -491,7 +528,7 @@ function enqueueOsNotification(record, settings) {
 
   if (throttleMs <= 0 || (osPendingBatch.length === 0 && now - osLastSentAt >= throttleMs)) {
     osLastSentAt = now;
-    sendSingleOsNotification(record);
+    sendSingleOsNotification(record, settings.lang);
     return;
   }
 
@@ -508,14 +545,14 @@ function enqueueOsNotification(record, settings) {
 
 async function flushOsBatch() {
   if (osPendingBatch.length === 0) return;
+  const settings = await getSettings();
   const batch = osPendingBatch;
   osPendingBatch = [];
   osLastSentAt = Date.now();
 
-  // Check if all items in the batch share the exact same dedupKey
   const uniqueKeys = new Set(batch.map((b) => b.dedupKey));
   if (uniqueKeys.size === 1) {
-    await sendSingleOsNotification(batch[batch.length - 1]);
+    await sendSingleOsNotification(batch[batch.length - 1], settings.lang);
     return;
   }
 
@@ -531,32 +568,34 @@ async function flushOsBatch() {
   if (counts.info) parts.push(`Info: ${counts.info}`);
 
   const lines = [
-    `${parts.join(' · ')}`,
-    `最新 [${latest.source}]: ${latest.title} - ${latest.message}`
+    parts.join(' · '),
+    `${t(settings.lang, 'osLatestLabel')} [${latest.source}]: ${latest.title} - ${latest.message}`
   ];
   if (latest.path) {
-    lines.push(`路径: ${latest.path}`);
+    lines.push(`${t(settings.lang, 'osPathLabel')}: ${latest.path}`);
   }
 
   await createOsNotification(`ws-batch-${Date.now()}`, {
-    title: `收到 ${batch.length} 条后端告警`,
+    title: `${t(settings.lang, 'osBatchTitlePrefix')}${batch.length}${t(settings.lang, 'osBatchTitleSuffix')}`,
     message: lines.join('\n'),
     priority: counts.critical || counts.error ? 2 : 1,
     requireInteraction: Boolean(counts.critical)
   });
 }
 
-async function sendSingleOsNotification(record) {
+async function sendSingleOsNotification(record, lang) {
   const prefixMap = {
-    critical: '🔴 [CRITICAL]',
-    error: '🚨 [ERROR]',
-    warning: '⚠️ [WARN]',
-    info: 'ℹ️ [INFO]'
+    critical: '[CRITICAL]',
+    error: '[ERROR]',
+    warning: '[WARN]',
+    info: '[INFO]'
   };
-  const prefix = prefixMap[record.level] || 'ℹ️ [INFO]';
+  const prefix = prefixMap[record.level] || '[INFO]';
   const countSuffix = record.count > 1 ? ` (×${record.count})` : '';
   const title = `${prefix} [${record.source}] ${record.title}${countSuffix}`;
-  const body = record.path ? `${record.message}\n路径: ${record.path}` : record.message;
+  const body = record.path
+    ? `${record.message}\n${t(lang, 'osPathLabel')}: ${record.path}`
+    : record.message;
 
   const notifId = `ws-${record.historyId}`;
   await createOsNotification(notifId, {
@@ -576,7 +615,6 @@ async function createOsNotification(notifId, { title, message, priority, require
     priority
   };
 
-  // Chrome supports requireInteraction; Firefox ignores or rejects unknown properties in some versions
   const isFirefox = typeof globalThis.browser !== 'undefined' && navigator.userAgent.includes('Firefox');
   if (!isFirefox && requireInteraction) {
     options.requireInteraction = true;
@@ -590,9 +628,11 @@ async function createOsNotification(notifId, { title, message, priority, require
 }
 
 // ---------------------------------------------------------------------------
-// Popup <-> Background Message Handlers
+// Popup & Dashboard <-> Background Message Handlers (Single DB Owner)
 // ---------------------------------------------------------------------------
 async function handleRuntimeMessage(msg) {
+  await migrateLegacyHistory();
+
   switch (msg?.type) {
     case 'GET_DASHBOARD': {
       const [settings, state, recent] = await Promise.all([
@@ -601,6 +641,16 @@ async function handleRuntimeMessage(msg) {
         globalThis.LogDB.queryLogs({ limit: 50, offset: 0 })
       ]);
       return { settings, state, history: recent.items, totalLogs: recent.totalMatched };
+    }
+
+    case 'QUERY_LOGS': {
+      const result = await globalThis.LogDB.queryLogs(msg.query || {});
+      return result;
+    }
+
+    case 'GET_STATS': {
+      const stats = await globalThis.LogDB.getStats();
+      return { stats };
     }
 
     case 'UPDATE_SETTINGS': {
@@ -640,12 +690,13 @@ async function handleRuntimeMessage(msg) {
     }
 
     case 'SEND_LOCAL_TEST': {
+      const settings = await getSettings();
       await processNotification({
         id: null,
         level: msg.level || 'warning',
         source: 'local-test',
-        title: '本地测试通知',
-        message: '这是一条来自插件面板的测试日志，用于验证当前焦点路由与路径复制功能。',
+        title: t(settings.lang, 'localTestTitle'),
+        message: t(settings.lang, 'localTestMessage'),
         path: '/var/log/nginx/error.log:204',
         timestamp: Date.now()
       });
@@ -668,6 +719,12 @@ function renderInPageToast(payload) {
     error: { accent: '#ef4444', badgeBg: 'rgba(239,68,68,0.18)', badgeText: '#fca5a5', label: 'ERROR', duration: 10000 },
     warning: { accent: '#f59e0b', badgeBg: 'rgba(245,158,11,0.18)', badgeText: '#fcd34d', label: 'WARN', duration: 7000 },
     info: { accent: '#38bdf8', badgeBg: 'rgba(56,189,248,0.18)', badgeText: '#7dd3fc', label: 'INFO', duration: 5000 }
+  };
+  const labels = payload.labels || {
+    copyPath: 'Copy Path',
+    copied: 'Copied ✓',
+    overflowPrefix: '+ ',
+    overflowSuffix: ' more alerts collapsed'
   };
 
   let host = document.getElementById(HOST_ID);
@@ -730,7 +787,7 @@ function renderInPageToast(payload) {
   function copyText(text, btn) {
     const done = () => {
       const prev = btn.textContent;
-      btn.textContent = '已复制 ✓';
+      btn.textContent = labels.copied;
       btn.style.color = '#4ade80';
       setTimeout(() => {
         btn.textContent = prev;
@@ -779,7 +836,6 @@ function renderInPageToast(payload) {
     }, 220);
   }
 
-  // If a toast with the same dedupKey is already visible, update it in place!
   const existing = Array.from(listEl.children).find((el) => el.dataset.dedupKey === payload.dedupKey);
   if (existing) {
     const countBadge = existing.querySelector('[data-role="count"]');
@@ -795,11 +851,10 @@ function renderInPageToast(payload) {
     return;
   }
 
-  // Enforce max visible toast cap to prevent screen flooding
   if (listEl.children.length >= maxVisible) {
     const hidden = Number(overflowEl.dataset.hiddenCount || '0') + 1;
     overflowEl.dataset.hiddenCount = String(hidden);
-    overflowEl.textContent = `还有 ${hidden} 条告警已折叠，点击右上角插件图标查看全部日志`;
+    overflowEl.textContent = `${labels.overflowPrefix}${hidden}${labels.overflowSuffix}`;
     overflowEl.style.display = 'block';
     return;
   }
@@ -821,7 +876,6 @@ function renderInPageToast(payload) {
     backdropFilter: 'blur(8px)'
   });
 
-  // Header row: [LEVEL] [source] [×count] [close]
   const header = document.createElement('div');
   Object.assign(header.style, {
     display: 'flex',
@@ -884,7 +938,6 @@ function renderInPageToast(payload) {
 
   header.append(levelBadge, sourceEl, countBadge, closeBtn);
 
-  // Title
   const titleEl = document.createElement('div');
   titleEl.textContent = payload.title;
   Object.assign(titleEl.style, {
@@ -895,7 +948,6 @@ function renderInPageToast(payload) {
     lineHeight: '1.35'
   });
 
-  // Message
   const msgEl = document.createElement('div');
   msgEl.dataset.role = 'message';
   msgEl.textContent = payload.message;
@@ -912,7 +964,6 @@ function renderInPageToast(payload) {
 
   card.append(header, titleEl, msgEl);
 
-  // Optional log path row with one-click copy
   if (payload.path) {
     const pathRow = document.createElement('div');
     Object.assign(pathRow.style, {
@@ -942,7 +993,7 @@ function renderInPageToast(payload) {
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
-    copyBtn.textContent = '复制路径';
+    copyBtn.textContent = labels.copyPath;
     Object.assign(copyBtn.style, {
       background: 'rgba(51, 65, 85, 0.9)',
       border: '1px solid rgba(148, 163, 184, 0.25)',
@@ -959,7 +1010,6 @@ function renderInPageToast(payload) {
     card.appendChild(pathRow);
   }
 
-  // Pause auto-dismiss while hovering
   card.addEventListener('mouseenter', () => {
     if (card._wsTimer) clearTimeout(card._wsTimer);
   });
@@ -976,6 +1026,6 @@ function renderInPageToast(payload) {
   scheduleRemove(card, theme.duration);
 }
 
-// Kick off initial connection on SW startup
+migrateLegacyHistory();
 ensureWatchdogAlarm();
 connect();

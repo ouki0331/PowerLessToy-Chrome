@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -11,49 +11,51 @@
     <div class="brand">
       <span id="status-dot" class="dot disconnected"></span>
       <span class="title">Message Center</span>
-      <span id="status-text" class="status-pill">已断开</span>
+      <span id="status-text" class="status-pill">Disconnected</span>
     </div>
     <div class="header-actions">
-      <button id="open-panel-btn" class="btn btn-sm" type="button" title="打开完整 7 天日志面板">面板 ↗</button>
-      <button id="toggle-btn" class="btn btn-sm" type="button">暂停</button>
-      <button id="reconnect-btn" class="btn btn-sm" type="button" title="重新连接">重连</button>
+      <button id="lang-btn" class="btn btn-sm" type="button" title="Switch JA / EN">JA</button>
+      <button id="open-panel-btn" class="btn btn-sm" type="button">Panel ↗</button>
+      <button id="toggle-btn" class="btn btn-sm" type="button">Pause</button>
+      <button id="reconnect-btn" class="btn btn-sm" type="button">Reconnect</button>
     </div>
   </header>
 
   <section class="config-card">
     <div class="url-row">
       <input id="ws-url" type="text" placeholder="ws://localhost:8080" spellcheck="false" />
-      <button id="save-url-btn" class="btn btn-primary btn-sm" type="button">保存</button>
+      <button id="save-url-btn" class="btn btn-primary btn-sm" type="button">Save</button>
     </div>
     <div id="error-banner" class="error-banner hidden"></div>
     <div class="toggles-row">
       <label class="toggle-item">
         <input id="anti-flood" type="checkbox" />
-        <span>防刷屏聚合</span>
+        <span id="label-anti-flood">Anti-flood</span>
       </label>
       <label class="toggle-item">
         <input id="os-fallback" type="checkbox" />
-        <span>失焦转系统通知</span>
+        <span id="label-os-fallback">OS alert on blur</span>
       </label>
-      <button id="test-btn" class="btn btn-sm" type="button">测试通知</button>
+      <button id="test-btn" class="btn btn-sm" type="button">Test Alert</button>
     </div>
   </section>
 
   <section class="history-section">
     <div class="history-toolbar">
       <div class="filter-tabs" role="tablist">
-        <button class="filter-tab active" data-filter="all" type="button">全部</button>
+        <button id="tab-all" class="filter-tab active" data-filter="all" type="button">All</button>
         <button class="filter-tab" data-filter="error" type="button">Error</button>
         <button class="filter-tab" data-filter="warning" type="button">Warn</button>
         <button class="filter-tab" data-filter="info" type="button">Info</button>
       </div>
-      <button id="clear-btn" class="btn-link" type="button">清空</button>
+      <button id="clear-btn" class="btn-link" type="button">Clear</button>
     </div>
     <div id="history-list" class="history-list">
-      <div class="empty-state">暂无告警记录</div>
+      <div class="empty-state">No log entries</div>
     </div>
   </section>
 
+  <script src="../common/i18n.js"></script>
   <script src="index.js"></script>
 </body>
 </html>

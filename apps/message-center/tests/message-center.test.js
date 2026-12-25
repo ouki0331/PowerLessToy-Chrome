@@ -17,12 +17,17 @@ test("builds clean Chrome and Firefox MV3 manifests", () => {
   assert.equal(chromeBuild.manifest.browser_specific_settings, undefined);
   assert.equal(chromeBuild.manifest.options_ui.page, "src/options/index.html");
   assert.equal(fs.existsSync(path.join(chromeBuild.outDir, "assets/icons/icon-128.png")), true);
+  assert.equal(fs.existsSync(path.join(chromeBuild.outDir, "src/common/i18n.js")), true);
   assert.equal(fs.existsSync(path.join(chromeBuild.outDir, "src/common/log-db.js")), true);
   assert.equal(fs.existsSync(path.join(chromeBuild.outDir, "src/options/index.html")), true);
 
   const firefoxBuild = buildTarget("firefox");
   assert.equal(firefoxBuild.manifest.manifest_version, 3);
-  assert.deepEqual(firefoxBuild.manifest.background.scripts, ["src/common/log-db.js", "src/background/index.js"]);
+  assert.deepEqual(firefoxBuild.manifest.background.scripts, [
+    "src/common/i18n.js",
+    "src/common/log-db.js",
+    "src/background/index.js"
+  ]);
   assert.equal(firefoxBuild.manifest.background.service_worker, undefined);
   assert.equal(firefoxBuild.manifest.browser_specific_settings.gecko.id, "message-center@powerless-toy.local");
 });
