@@ -1,6 +1,6 @@
 {
   "name": "@powerless-toy/bookmark-organizer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "All-in-one browser productivity workbench for Chrome and Firefox (bookmarks, offline dictionary, BYOK AI translation, floating To-Do drawer)",
   "type": "module",

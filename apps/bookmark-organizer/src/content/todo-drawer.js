@@ -23,12 +23,24 @@
   const TODO_SETTINGS_KEY = "powerless_toy_todo_settings_v1";
   const TODO_TIMER_KEY = "powerless_toy_todo_timer_v1";
   const TODO_FOCUS_LOG_KEY = "powerless_toy_todo_focus_log_v1";
+  const SCRATCHPAD_KEY = "powerless_toy_scratchpad_v1";
+  const MAX_SCRATCHPAD_SLOTS = 8;
   const LANG_KEY = "powerless_toy_lang";
   const HOST_ID = "powerless-toy-todo-host";
   const DRAG_THRESHOLD_PX = 5;
   const HOVER_CLICK_GRACE_MS = 400;
   const VALID_EDGES = ["top", "bottom", "left", "right"];
   const TIMER_PRESETS_MIN = [15, 25, 45];
+
+  const DEFAULT_SCRATCHPAD = {
+    activeSlotId: "slot_1",
+    mono: false,
+    slots: [
+      { id: "slot_1", title: "#1", content: "", updatedAt: 0 },
+      { id: "slot_2", title: "#2", content: "", updatedAt: 0 },
+      { id: "slot_3", title: "#3", content: "", updatedAt: 0 }
+    ]
+  };
 
   const DEFAULT_SETTINGS = {
     edge: "right",
@@ -111,7 +123,23 @@
       settingsHideSiteLabel: (host) => `Hide handle on ${host}`,
       settingsHideSiteHint: "Press Alt+Shift+T anytime to open.",
       today: "Today",
-      yesterday: "Yesterday"
+      yesterday: "Yesterday",
+      notesTitle: "Scratchpad",
+      notesHandleAria: "Open Scratchpad (drag to move to any edge)",
+      switchToNotesTitle: "Switch to Scratchpad",
+      switchToTodoTitle: "Switch to To-Do",
+      notesPlaceholder: "Jot down snippets, links, JSON, or temporary notes...",
+      addSlotTitle: "Add note slot",
+      deleteSlotAria: "Delete slot",
+      renameSlotHint: "Double-click to rename",
+      copyBtn: "Copy",
+      copiedBtn: "Copied",
+      jsonBtn: "JSON",
+      jsonError: "Invalid JSON",
+      monoBtn: "Mono",
+      clearBtn: "Clear",
+      undoBtn: "Undo",
+      notesStats: (lines, chars) => `${lines} lines · ${chars} chars`
     },
     ja: {
       title: "To-Do",
@@ -171,7 +199,23 @@
       settingsHideSiteLabel: (host) => `${host} でハンドルを隠す`,
       settingsHideSiteHint: "Alt+Shift+T でいつでも開けます。",
       today: "今日",
-      yesterday: "昨日"
+      yesterday: "昨日",
+      notesTitle: "メモ",
+      notesHandleAria: "スクラッチパッドを開く（ドラッグで4辺へ移動）",
+      switchToNotesTitle: "スクラッチパッドに切替",
+      switchToTodoTitle: "To-Do に切替",
+      notesPlaceholder: "メモ、スニペット、JSON などを一時保存...",
+      addSlotTitle: "スロットを追加",
+      deleteSlotAria: "スロットを削除",
+      renameSlotHint: "ダブルクリックで名前変更",
+      copyBtn: "コピー",
+      copiedBtn: "コピー済",
+      jsonBtn: "JSON",
+      jsonError: "無効なJSON",
+      monoBtn: "等幅",
+      clearBtn: "消去",
+      undoBtn: "元に戻す",
+      notesStats: (lines, chars) => `${lines}行 · ${chars}文字`
     }
   };
 
@@ -191,14 +235,23 @@
     settings: { ...DEFAULT_SETTINGS, disabledHosts: [] },
     timer: { ...DEFAULT_TIMER },
     focusLogs: [],
+    scratchpad: {
+      activeSlotId: DEFAULT_SCRATCHPAD.activeSlotId,
+      mono: DEFAULT_SCRATCHPAD.mono,
+      slots: DEFAULT_SCRATCHPAD.slots.map((s) => ({ ...s }))
+    },
     lang: resolveFallbackLang(),
     isOpen: false,
+    drawerMode: "todo", // "todo" | "notes"
     activeTab: "tasks", // "tasks" | "log"
     completedExpanded: false,
     settingsPopoverOpen: false,
     attachCurrentPage: false,
     composeFocus: false,
     editingTodoId: null,
+    editingSlotId: null,
+    notesFeedback: null,
+    lastClearedBackup: null,
     openedByHoverAt: 0
   };
 
@@ -514,6 +567,92 @@
     await storageSet({ [TODO_SETTINGS_KEY]: next });
   }
 
+  function normalizeScratchpad(raw) {
+    if (!raw || typeof raw !== "object") {
+      return {
+        activeSlotId: DEFAULT_SCRATCHPAD.activeSlotId,
+        mono: DEFAULT_SCRATCHPAD.mono,
+        slots: DEFAULT_SCRATCHPAD.slots.map((s) => ({ ...s }))
+      };
+    }
+    const slots = [];
+    const seenIds = new Set();
+    if (Array.isArray(raw.slots)) {
+      for (const entry of raw.slots) {
+        if (!entry || typeof entry !== "object") continue;
+        if (slots.length >= MAX_SCRATCHPAD_SLOTS) break;
+        const fallbackId = `slot_${slots.length + 1}`;
+        const rawId = typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : fallbackId;
+        if (seenIds.has(rawId)) continue;
+        seenIds.add(rawId);
+        const rawTitle = typeof entry.title === "string" ? entry.title.trim() : "";
+        const title = rawTitle ? rawTitle.slice(0, 24) : `#${slots.length + 1}`;
+        const content = typeof entry.content === "string" ? entry.content : "";
+        const updatedAt =
+          typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0
+            ? entry.updatedAt
+            : 0;
+        slots.push({ id: rawId, title, content, updatedAt });
+      }
+    }
+    const finalSlots = slots.length > 0 ? slots : DEFAULT_SCRATCHPAD.slots.map((s) => ({ ...s }));
+    const requestedActive = typeof raw.activeSlotId === "string" ? raw.activeSlotId.trim() : "";
+    const activeSlotId = finalSlots.some((s) => s.id === requestedActive)
+      ? requestedActive
+      : finalSlots[0].id;
+    return {
+      activeSlotId,
+      mono: Boolean(raw.mono),
+      slots: finalSlots
+    };
+  }
+
+  function formatJsonText(rawText) {
+    if (typeof rawText !== "string" || !rawText.trim()) {
+      return { ok: false, error: "Empty JSON" };
+    }
+    try {
+      const parsed = JSON.parse(rawText);
+      return { ok: true, formatted: JSON.stringify(parsed, null, 2) };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Invalid JSON" };
+    }
+  }
+
+  function getActiveScratchpadSlot() {
+    const slots = state.scratchpad?.slots || [];
+    return slots.find((s) => s.id === state.scratchpad.activeSlotId) || slots[0] || null;
+  }
+
+  async function persistScratchpad(nextPad) {
+    const normalized = normalizeScratchpad(nextPad || state.scratchpad);
+    state.scratchpad = normalized;
+    scratchpadDirty = false;
+    await storageSet({ [SCRATCHPAD_KEY]: normalized });
+    return normalized;
+  }
+
+  function scheduleScratchpadSave() {
+    scratchpadDirty = true;
+    if (scratchpadSaveTimer) {
+      clearTimeout(scratchpadSaveTimer);
+    }
+    scratchpadSaveTimer = setTimeout(() => {
+      scratchpadSaveTimer = null;
+      persistScratchpad(state.scratchpad).catch(() => {});
+    }, 200);
+  }
+
+  async function flushScratchpadSave() {
+    if (scratchpadSaveTimer) {
+      clearTimeout(scratchpadSaveTimer);
+      scratchpadSaveTimer = null;
+    }
+    if (scratchpadDirty) {
+      await persistScratchpad(state.scratchpad);
+    }
+  }
+
   async function persistTimer(nextOrPatch) {
     const next = normalizeTodoTimer({
       ...state.timer,
@@ -758,6 +897,7 @@
       TODO_SETTINGS_KEY,
       TODO_TIMER_KEY,
       TODO_FOCUS_LOG_KEY,
+      SCRATCHPAD_KEY,
       LANG_KEY
     ]);
     if (Array.isArray(res?.[TODO_ITEMS_KEY])) {
@@ -766,6 +906,7 @@
     state.settings = normalizeSettings(res?.[TODO_SETTINGS_KEY]);
     state.timer = normalizeTodoTimer(res?.[TODO_TIMER_KEY]);
     state.focusLogs = dedupeFocusLogs(res?.[TODO_FOCUS_LOG_KEY]);
+    state.scratchpad = normalizeScratchpad(res?.[SCRATCHPAD_KEY]);
     if (res?.[LANG_KEY] === "ja" || res?.[LANG_KEY] === "en") {
       state.lang = res[LANG_KEY];
     }
@@ -919,6 +1060,15 @@
     ], size);
   }
 
+  function iconNote(size = 14) {
+    return createSvg([
+      { tag: "path", attrs: { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" } },
+      { tag: "polyline", attrs: { points: "14 2 14 8 20 8" } },
+      { tag: "line", attrs: { x1: "16", y1: "13", x2: "8", y2: "13" } },
+      { tag: "line", attrs: { x1: "16", y1: "17", x2: "8", y2: "17" } }
+    ], size);
+  }
+
   const SHADOW_STYLES = `
     :host {
       all: initial;
@@ -999,14 +1149,14 @@
       box-sizing: border-box;
     }
 
-    /* Subtle floating snap-to-edge handle */
-    .pt-todo-handle {
+    /* Subtle floating snap-to-edge peer dock (To-Do + Scratchpad) */
+    .pt-edge-dock {
       position: fixed;
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 2px;
       background: var(--pt-bg);
       color: var(--pt-text);
       border: 1px solid var(--pt-border);
@@ -1018,70 +1168,129 @@
       user-select: none;
       touch-action: none;
       transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
-      padding: 0;
     }
-    .pt-todo-handle:hover,
-    .pt-todo-handle:focus-visible,
-    .pt-todo-handle.is-open,
-    .pt-todo-handle.is-dragging {
+    .pt-edge-dock:hover,
+    .pt-edge-dock:focus-within,
+    .pt-edge-dock.is-open,
+    .pt-edge-dock.is-dragging {
       opacity: 0.95;
       border-color: var(--pt-accent);
       outline: none;
     }
-    .pt-todo-handle.is-dragging {
+    .pt-edge-dock.is-dragging {
       cursor: grabbing;
       border-radius: 10px !important;
       transition: none;
       transform: scale(1.04);
     }
-    .pt-todo-handle.edge-right {
+    .pt-edge-dock.edge-right {
       flex-direction: column;
       width: auto;
-      min-width: 28px;
-      min-height: 48px;
-      padding: 8px 4px;
+      min-width: 30px;
+      padding: 5px 3px;
       border-right: none;
       border-radius: 10px 0 0 10px;
     }
-    .pt-todo-handle.edge-left {
+    .pt-edge-dock.edge-left {
       flex-direction: column;
       width: auto;
-      min-width: 28px;
-      min-height: 48px;
-      padding: 8px 4px;
+      min-width: 30px;
+      padding: 5px 3px;
       border-left: none;
       border-radius: 0 10px 10px 0;
     }
-    .pt-todo-handle.edge-top {
+    .pt-edge-dock.edge-top {
       flex-direction: row;
-      height: 28px;
-      min-width: 48px;
-      padding: 4px 10px;
+      height: 30px;
+      padding: 3px 6px;
       border-top: none;
       border-radius: 0 0 10px 10px;
     }
-    .pt-todo-handle.edge-bottom {
+    .pt-edge-dock.edge-bottom {
       flex-direction: row;
-      height: 28px;
-      min-width: 48px;
-      padding: 4px 10px;
+      height: 30px;
+      padding: 3px 6px;
       border-bottom: none;
       border-radius: 10px 10px 0 0;
     }
-    .pt-todo-handle.is-hidden {
+    .pt-edge-dock.is-hidden {
       display: none !important;
     }
-    .pt-todo-handle.is-timer-running {
+    .pt-edge-dock.is-timer-running {
       opacity: 0.78;
       border-color: var(--pt-focus);
     }
-    .pt-todo-handle.is-timer-paused {
+    .pt-edge-dock.is-timer-paused {
       opacity: 0.65;
       border-color: var(--pt-border);
     }
-    .pt-todo-handle-icon {
+    .pt-dock-divider {
+      display: block;
+      background: var(--pt-border);
+      flex-shrink: 0;
+    }
+    .pt-edge-dock.edge-right .pt-dock-divider,
+    .pt-edge-dock.edge-left .pt-dock-divider {
+      width: 16px;
+      height: 1px;
+      margin: 2px 0;
+    }
+    .pt-edge-dock.edge-top .pt-dock-divider,
+    .pt-edge-dock.edge-bottom .pt-dock-divider {
+      width: 1px;
+      height: 16px;
+      margin: 0 2px;
+    }
+    .pt-dock-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      border: none;
+      background: transparent;
+      color: var(--pt-text);
+      border-radius: 7px;
+      cursor: pointer;
+      padding: 4px 3px;
+      margin: 0;
+      user-select: none;
+      touch-action: none;
+      transition: background-color 0.14s ease;
+    }
+    .pt-edge-dock.edge-right .pt-dock-btn,
+    .pt-edge-dock.edge-left .pt-dock-btn {
+      flex-direction: column;
+      min-width: 24px;
+      min-height: 24px;
+    }
+    .pt-edge-dock.edge-top .pt-dock-btn,
+    .pt-edge-dock.edge-bottom .pt-dock-btn {
+      flex-direction: row;
+      min-width: 24px;
+      height: 22px;
+      padding: 2px 5px;
+    }
+    .pt-dock-btn:hover,
+    .pt-dock-btn:focus-visible {
+      background: var(--pt-bg-hover);
+      outline: none;
+    }
+    .pt-dock-btn.is-active-mode {
+      background: var(--pt-accent-soft);
+    }
+    .pt-edge-dock.is-dragging .pt-dock-btn {
+      cursor: grabbing;
+    }
+    .pt-todo-handle-icon,
+    .pt-notes-handle-icon {
       display: inline-flex;
       color: var(--pt-accent);
+    }
+    .pt-notes-handle-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--pt-accent);
     }
     .pt-todo-handle-badge {
       display: inline-flex;
@@ -1801,20 +2010,217 @@
       background: var(--pt-focus-soft);
       color: var(--pt-focus);
     }
+
+    /* Scratchpad (Notes) View */
+    .pt-notes-view {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .pt-notes-slots {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .pt-slot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg);
+      color: var(--pt-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .pt-slot-pill:hover {
+      color: var(--pt-text);
+      border-color: var(--pt-accent);
+    }
+    .pt-slot-pill.is-active {
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+      border-color: var(--pt-accent);
+    }
+    .pt-slot-close-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      padding: 0;
+      opacity: 0.7;
+    }
+    .pt-slot-close-btn:hover {
+      opacity: 1;
+      background: var(--pt-bg-hover);
+      color: var(--pt-danger);
+    }
+    .pt-slot-add-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      border: 1px dashed var(--pt-border);
+      background: transparent;
+      color: var(--pt-muted);
+      cursor: pointer;
+      padding: 0;
+    }
+    .pt-slot-add-btn:hover {
+      color: var(--pt-accent);
+      border-color: var(--pt-accent);
+      background: var(--pt-accent-soft);
+    }
+    .pt-slot-rename-input {
+      width: 68px;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 7px;
+      border: 1px solid var(--pt-accent);
+      background: var(--pt-bg);
+      color: var(--pt-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      outline: none;
+    }
+    .pt-notes-editor-wrap {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      padding: 10px 12px;
+    }
+    .pt-notes-textarea {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      min-height: 160px;
+      resize: none;
+      border: 1px solid var(--pt-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--pt-bg-subtle);
+      color: var(--pt-text);
+      font-size: 13px;
+      line-height: 1.55;
+      font-family: inherit;
+      outline: none;
+    }
+    .pt-notes-textarea:focus {
+      border-color: var(--pt-accent);
+      background: var(--pt-bg);
+    }
+    .pt-notes-textarea.is-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .pt-notes-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px 10px;
+      border-top: 1px solid var(--pt-border);
+      background: var(--pt-bg-subtle);
+      flex-shrink: 0;
+    }
+    .pt-notes-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .pt-notes-tool-btn {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--pt-border);
+      background: var(--pt-bg);
+      color: var(--pt-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .pt-notes-tool-btn:hover {
+      color: var(--pt-text);
+      border-color: var(--pt-accent);
+    }
+    .pt-notes-tool-btn.is-active {
+      background: var(--pt-accent-soft);
+      color: var(--pt-accent);
+      border-color: var(--pt-accent);
+    }
+    .pt-notes-tool-btn.is-undo {
+      background: var(--pt-focus-soft);
+      color: var(--pt-focus);
+      border-color: var(--pt-focus);
+    }
+    .pt-notes-tool-btn.is-danger:hover {
+      color: var(--pt-danger);
+      border-color: var(--pt-danger);
+    }
+    .pt-notes-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--pt-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pt-notes-status {
+      font-weight: 600;
+    }
+    .pt-notes-status.is-error {
+      color: var(--pt-danger);
+    }
+    .pt-notes-status.is-ok {
+      color: var(--pt-success);
+    }
   `;
 
   // DOM References
   let hostEl = null;
   let shadowRoot = null;
+  let edgeDockEl = null;
+  let dockDividerEl = null;
   let handleEl = null;
   let handleIconEl = null;
   let handleBadgeEl = null;
   let handleTimerEl = null;
+  let notesHandleEl = null;
+  let notesIconEl = null;
+  let notesDotEl = null;
   let drawerEl = null;
+  let titleIconEl = null;
   let titleEl = null;
   let countBadgeEl = null;
+  let tabsEl = null;
   let tasksTabBtn = null;
   let logTabBtn = null;
+  let peerSwitchBtn = null;
   let pinBtn = null;
   let settingsBtn = null;
   let closeBtn = null;
@@ -1828,13 +2234,28 @@
   let timerBarEl = null;
   let timerClockEl = null;
   let drawerBodyEl = null;
+  let notesViewEl = null;
+  let notesSlotsBarEl = null;
+  let notesTextareaEl = null;
+  let notesCopyBtn = null;
+  let notesJsonBtn = null;
+  let notesMonoBtn = null;
+  let notesClearBtn = null;
+  let notesUndoBtn = null;
+  let notesStatusEl = null;
+  let notesStatsEl = null;
 
   let hoverOpenTimer = null;
+  let hoverOpenMode = "todo";
   let timerIntervalId = null;
   let completingSessionId = null;
   const chimePlayedSessionIds = new Set();
   let dragState = null;
   let justDraggedAt = 0;
+  let scratchpadSaveTimer = null;
+  let scratchpadDirty = false;
+  let notesFeedbackTimer = null;
+  let notesUndoTimer = null;
 
   function syncThemeAttribute() {
     if (!hostEl) return;
@@ -1866,44 +2287,50 @@
   }
 
   function applyHandlePosition() {
-    if (!handleEl) return;
+    if (!edgeDockEl) return;
     const edge = state.settings.edge;
     const ratio = state.settings.offsetRatio;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
 
-    handleEl.classList.remove("edge-top", "edge-bottom", "edge-left", "edge-right");
-    handleEl.classList.add(`edge-${edge}`);
+    edgeDockEl.classList.remove("edge-top", "edge-bottom", "edge-left", "edge-right");
+    edgeDockEl.classList.add(`edge-${edge}`);
 
     // Reset inline edges
-    handleEl.style.top = "";
-    handleEl.style.bottom = "";
-    handleEl.style.left = "";
-    handleEl.style.right = "";
+    edgeDockEl.style.top = "";
+    edgeDockEl.style.bottom = "";
+    edgeDockEl.style.left = "";
+    edgeDockEl.style.right = "";
 
     if (edge === "right" || edge === "left") {
-      const handleH = 56;
-      const topPx = Math.round(Math.min(Math.max(ratio * vh - handleH / 2, 12), Math.max(12, vh - handleH - 12)));
-      handleEl.style.top = `${topPx}px`;
+      const dockH = 82;
+      const topPx = Math.round(Math.min(Math.max(ratio * vh - dockH / 2, 12), Math.max(12, vh - dockH - 12)));
+      edgeDockEl.style.top = `${topPx}px`;
       if (edge === "right") {
-        handleEl.style.right = "0px";
+        edgeDockEl.style.right = "0px";
       } else {
-        handleEl.style.left = "0px";
+        edgeDockEl.style.left = "0px";
       }
     } else {
-      const handleW = 56;
-      const leftPx = Math.round(Math.min(Math.max(ratio * vw - handleW / 2, 12), Math.max(12, vw - handleW - 12)));
-      handleEl.style.left = `${leftPx}px`;
+      const dockW = 82;
+      const leftPx = Math.round(Math.min(Math.max(ratio * vw - dockW / 2, 12), Math.max(12, vw - dockW - 12)));
+      edgeDockEl.style.left = `${leftPx}px`;
       if (edge === "top") {
-        handleEl.style.top = "0px";
+        edgeDockEl.style.top = "0px";
       } else {
-        handleEl.style.bottom = "0px";
+        edgeDockEl.style.bottom = "0px";
       }
     }
 
     const hostDisabled = isHostDisabled(state.settings, getCurrentWebHostname());
-    handleEl.classList.toggle("is-hidden", hostDisabled && !state.isOpen);
-    handleEl.classList.toggle("is-open", state.isOpen);
+    edgeDockEl.classList.toggle("is-hidden", hostDisabled && !state.isOpen);
+    edgeDockEl.classList.toggle("is-open", state.isOpen);
+    if (handleEl) {
+      handleEl.classList.toggle("is-active-mode", state.isOpen && state.drawerMode === "todo");
+    }
+    if (notesHandleEl) {
+      notesHandleEl.classList.toggle("is-active-mode", state.isOpen && state.drawerMode === "notes");
+    }
   }
 
   function applyDrawerEdgeClass() {
@@ -1921,7 +2348,7 @@
       handleBadgeEl.textContent = text;
       handleBadgeEl.style.display = "inline-flex";
       countBadgeEl.textContent = String(activeCount);
-      countBadgeEl.style.display = "inline-flex";
+      countBadgeEl.style.display = state.drawerMode === "todo" ? "inline-flex" : "none";
     } else {
       handleBadgeEl.style.display = "none";
       countBadgeEl.style.display = "none";
@@ -1932,6 +2359,10 @@
       const isPaused = state.timer.status === "paused";
       handleEl.classList.toggle("is-timer-running", isRunning);
       handleEl.classList.toggle("is-timer-paused", isPaused);
+      if (edgeDockEl) {
+        edgeDockEl.classList.toggle("is-timer-running", isRunning);
+        edgeDockEl.classList.toggle("is-timer-paused", isPaused);
+      }
       if (isRunning || isPaused) {
         handleTimerEl.textContent = formatTimerBadge(getTimerRemainingMs(state.timer));
         handleTimerEl.style.display = "inline-flex";
@@ -1940,12 +2371,29 @@
         handleTimerEl.style.display = "none";
       }
     }
+
+    if (notesDotEl) {
+      const activeSlot = getActiveScratchpadSlot();
+      const hasNote = Boolean(activeSlot && activeSlot.content && activeSlot.content.trim());
+      notesDotEl.style.display = hasNote ? "block" : "none";
+    }
   }
 
   function renderHeader() {
     const l = getL();
-    if (titleEl) titleEl.textContent = l.title;
+    const isNotes = state.drawerMode === "notes";
+    if (titleIconEl) {
+      titleIconEl.replaceChildren(isNotes ? iconNote(16) : iconCheckSquare(16));
+    }
+    if (titleEl) titleEl.textContent = isNotes ? l.notesTitle : l.title;
+    if (drawerEl) {
+      drawerEl.setAttribute("aria-label", isNotes ? l.notesTitle : "To-Do Drawer");
+    }
     if (handleEl) handleEl.setAttribute("aria-label", l.handleAria);
+    if (notesHandleEl) notesHandleEl.setAttribute("aria-label", l.notesHandleAria);
+    if (tabsEl) {
+      tabsEl.style.display = isNotes ? "none" : "inline-flex";
+    }
     if (tasksTabBtn) {
       tasksTabBtn.textContent = l.tabTasks;
       tasksTabBtn.classList.toggle("is-active", state.activeTab === "tasks");
@@ -1953,6 +2401,11 @@
     if (logTabBtn) {
       logTabBtn.textContent = l.tabLog;
       logTabBtn.classList.toggle("is-active", state.activeTab === "log");
+    }
+    if (peerSwitchBtn) {
+      peerSwitchBtn.replaceChildren(isNotes ? iconCheckSquare(14) : iconNote(14));
+      peerSwitchBtn.title = isNotes ? l.switchToTodoTitle : l.switchToNotesTitle;
+      peerSwitchBtn.setAttribute("aria-label", peerSwitchBtn.title);
     }
     if (pinBtn) {
       pinBtn.classList.toggle("is-active", state.settings.pinned);
@@ -2071,7 +2524,7 @@
   function renderComposer() {
     if (!composerEl) return;
     const l = getL();
-    composerEl.style.display = state.activeTab === "tasks" ? "flex" : "none";
+    composerEl.style.display = state.drawerMode === "todo" && state.activeTab === "tasks" ? "flex" : "none";
     if (composerInput) composerInput.placeholder = l.inputPlaceholder;
     if (composerAddBtn) composerAddBtn.textContent = l.addBtn;
     if (composerFocusBtn) {
@@ -2211,7 +2664,7 @@
   function renderTimerBar() {
     if (!timerBarEl) return;
     const l = getL();
-    if (state.activeTab !== "tasks") {
+    if (state.drawerMode !== "todo" || state.activeTab !== "tasks") {
       timerBarEl.style.display = "none";
       timerClockEl = null;
       return;
@@ -2770,8 +3223,238 @@
     drawerBodyEl.appendChild(list);
   }
 
+  function setNotesFeedback(type, message, durationMs = 1600) {
+    if (notesFeedbackTimer) {
+      clearTimeout(notesFeedbackTimer);
+      notesFeedbackTimer = null;
+    }
+    state.notesFeedback = { type, message };
+    renderNotesFooter();
+    notesFeedbackTimer = setTimeout(() => {
+      notesFeedbackTimer = null;
+      state.notesFeedback = null;
+      renderNotesFooter();
+    }, durationMs);
+  }
+
+  function clearUndoBackup() {
+    if (notesUndoTimer) {
+      clearTimeout(notesUndoTimer);
+      notesUndoTimer = null;
+    }
+    state.lastClearedBackup = null;
+  }
+
+  function renderNotesSlots() {
+    if (!notesSlotsBarEl) return;
+    const l = getL();
+    notesSlotsBarEl.replaceChildren();
+    const slots = state.scratchpad.slots;
+    const activeId = state.scratchpad.activeSlotId;
+
+    for (const slot of slots) {
+      const isActive = slot.id === activeId;
+      if (state.editingSlotId === slot.id) {
+        const renameInput = document.createElement("input");
+        renameInput.type = "text";
+        renameInput.className = "pt-slot-rename-input";
+        renameInput.value = slot.title;
+        renameInput.maxLength = 24;
+        const commitRename = async () => {
+          const nextTitle = renameInput.value.trim();
+          state.editingSlotId = null;
+          if (nextTitle && nextTitle !== slot.title) {
+            const nextSlots = state.scratchpad.slots.map((s) =>
+              s.id === slot.id ? { ...s, title: nextTitle } : s
+            );
+            await persistScratchpad({ ...state.scratchpad, slots: nextSlots });
+          }
+          renderNotesSlots();
+        };
+        renameInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commitRename();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            state.editingSlotId = null;
+            renderNotesSlots();
+          }
+        });
+        renameInput.addEventListener("blur", () => {
+          if (state.editingSlotId === slot.id) {
+            commitRename();
+          }
+        });
+        notesSlotsBarEl.appendChild(renameInput);
+        setTimeout(() => {
+          try {
+            renameInput.focus();
+            renameInput.select();
+          } catch {}
+        }, 0);
+        continue;
+      }
+
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = `pt-slot-pill${isActive ? " is-active" : ""}`;
+      pill.title = l.renameSlotHint;
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = slot.title;
+      pill.appendChild(labelSpan);
+
+      pill.addEventListener("click", async () => {
+        if (slot.id === state.scratchpad.activeSlotId) return;
+        await flushScratchpadSave();
+        clearUndoBackup();
+        state.notesFeedback = null;
+        await persistScratchpad({ ...state.scratchpad, activeSlotId: slot.id });
+        renderAll();
+        setTimeout(() => {
+          try {
+            notesTextareaEl?.focus();
+          } catch {}
+        }, 0);
+      });
+
+      pill.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        state.editingSlotId = slot.id;
+        renderNotesSlots();
+      });
+
+      if (isActive && slots.length > 1) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "pt-slot-close-btn";
+        delBtn.title = l.deleteSlotAria;
+        delBtn.setAttribute("aria-label", l.deleteSlotAria);
+        delBtn.appendChild(iconClose(10));
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          await flushScratchpadSave();
+          clearUndoBackup();
+          const idx = slots.findIndex((s) => s.id === slot.id);
+          const nextSlots = slots.filter((s) => s.id !== slot.id);
+          const fallbackSlot = nextSlots[Math.max(0, idx - 1)] || nextSlots[0];
+          await persistScratchpad({
+            ...state.scratchpad,
+            activeSlotId: fallbackSlot.id,
+            slots: nextSlots
+          });
+          renderAll();
+        });
+        pill.appendChild(delBtn);
+      }
+
+      notesSlotsBarEl.appendChild(pill);
+    }
+
+    if (slots.length < MAX_SCRATCHPAD_SLOTS) {
+      const addSlotBtn = document.createElement("button");
+      addSlotBtn.type = "button";
+      addSlotBtn.className = "pt-slot-add-btn";
+      addSlotBtn.title = l.addSlotTitle;
+      addSlotBtn.setAttribute("aria-label", l.addSlotTitle);
+      addSlotBtn.appendChild(iconPlus(12));
+      addSlotBtn.addEventListener("click", async () => {
+        if (state.scratchpad.slots.length >= MAX_SCRATCHPAD_SLOTS) return;
+        await flushScratchpadSave();
+        clearUndoBackup();
+        const existingTitles = new Set(state.scratchpad.slots.map((s) => s.title));
+        let num = state.scratchpad.slots.length + 1;
+        while (existingTitles.has(`#${num}`)) num++;
+        const newId = `slot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const newSlot = { id: newId, title: `#${num}`, content: "", updatedAt: Date.now() };
+        await persistScratchpad({
+          ...state.scratchpad,
+          activeSlotId: newId,
+          slots: [...state.scratchpad.slots, newSlot]
+        });
+        renderAll();
+        setTimeout(() => {
+          try {
+            notesTextareaEl?.focus();
+          } catch {}
+        }, 0);
+      });
+      notesSlotsBarEl.appendChild(addSlotBtn);
+    }
+  }
+
+  function renderNotesFooter() {
+    const l = getL();
+    const activeSlot = getActiveScratchpadSlot();
+    const content = activeSlot ? activeSlot.content : "";
+
+    if (notesCopyBtn) {
+      notesCopyBtn.textContent = state.notesFeedback?.type === "copied" ? l.copiedBtn : l.copyBtn;
+      notesCopyBtn.classList.toggle("is-active", state.notesFeedback?.type === "copied");
+    }
+    if (notesJsonBtn) {
+      notesJsonBtn.textContent = l.jsonBtn;
+    }
+    if (notesMonoBtn) {
+      notesMonoBtn.textContent = l.monoBtn;
+      notesMonoBtn.classList.toggle("is-active", Boolean(state.scratchpad.mono));
+      notesMonoBtn.setAttribute("aria-pressed", state.scratchpad.mono ? "true" : "false");
+    }
+    if (notesClearBtn) {
+      notesClearBtn.textContent = l.clearBtn;
+    }
+    if (notesUndoBtn) {
+      const canUndo = Boolean(state.lastClearedBackup && activeSlot && state.lastClearedBackup.slotId === activeSlot.id);
+      notesUndoBtn.textContent = l.undoBtn;
+      notesUndoBtn.style.display = canUndo ? "inline-flex" : "none";
+    }
+    if (notesStatusEl && notesStatsEl) {
+      if (state.notesFeedback?.type === "error") {
+        notesStatusEl.textContent = state.notesFeedback.message;
+        notesStatusEl.className = "pt-notes-status is-error";
+        notesStatusEl.style.display = "inline";
+        notesStatsEl.style.display = "none";
+      } else {
+        notesStatusEl.textContent = "";
+        notesStatusEl.style.display = "none";
+        const lines = content === "" ? 0 : content.split(/\r?\n/).length;
+        notesStatsEl.textContent = l.notesStats(lines, content.length);
+        notesStatsEl.style.display = "inline";
+      }
+    }
+  }
+
+  function renderNotesView({ syncTextareaValue = true } = {}) {
+    if (!notesViewEl) return;
+    const isNotes = state.drawerMode === "notes";
+    notesViewEl.style.display = isNotes ? "flex" : "none";
+    if (!isNotes) return;
+
+    const l = getL();
+    const activeSlot = getActiveScratchpadSlot();
+    renderNotesSlots();
+
+    if (notesTextareaEl) {
+      notesTextareaEl.placeholder = l.notesPlaceholder;
+      notesTextareaEl.classList.toggle("is-mono", Boolean(state.scratchpad.mono));
+      const nextVal = activeSlot ? activeSlot.content : "";
+      if (syncTextareaValue && notesTextareaEl.value !== nextVal) {
+        notesTextareaEl.value = nextVal;
+      }
+    }
+
+    renderNotesFooter();
+  }
+
   function renderBody() {
     if (!drawerBodyEl) return;
+    if (state.drawerMode !== "todo") {
+      drawerBodyEl.style.display = "none";
+      return;
+    }
+    drawerBodyEl.style.display = "flex";
     drawerBodyEl.replaceChildren();
     if (state.activeTab === "log") {
       renderLogTab();
@@ -2780,7 +3463,7 @@
     }
   }
 
-  function renderAll() {
+  function renderAll({ syncTextareaValue = true } = {}) {
     syncThemeAttribute();
     applyHandlePosition();
     applyDrawerEdgeClass();
@@ -2790,36 +3473,50 @@
     renderComposer();
     renderTimerBar();
     renderBody();
+    renderNotesView({ syncTextareaValue });
   }
 
-  function openDrawer({ byHover = false } = {}) {
+  function openDrawer({ byHover = false, mode } = {}) {
     clearHoverTimer();
     if (!hostEl) mountUi();
+    if (mode === "notes" || mode === "todo") {
+      state.drawerMode = mode;
+    }
     state.isOpen = true;
     state.openedByHoverAt = byHover ? Date.now() : 0;
     renderAll();
-    if (!byHover && composerInput && state.activeTab === "tasks") {
-      setTimeout(() => {
-        try {
-          composerInput.focus();
-        } catch {}
-      }, 40);
+    if (!byHover) {
+      if (state.drawerMode === "notes" && notesTextareaEl) {
+        setTimeout(() => {
+          try {
+            notesTextareaEl.focus();
+          } catch {}
+        }, 40);
+      } else if (state.drawerMode === "todo" && composerInput && state.activeTab === "tasks") {
+        setTimeout(() => {
+          try {
+            composerInput.focus();
+          } catch {}
+        }, 40);
+      }
     }
   }
 
   function closeDrawer() {
     clearHoverTimer();
+    flushScratchpadSave().catch(() => {});
     state.isOpen = false;
     state.settingsPopoverOpen = false;
     state.editingTodoId = null;
+    state.editingSlotId = null;
     renderAll();
   }
 
-  function toggleDrawer() {
-    if (state.isOpen) {
+  function toggleDrawer(mode = "todo") {
+    if (state.isOpen && state.drawerMode === mode) {
       closeDrawer();
     } else {
-      openDrawer({ byHover: false });
+      openDrawer({ byHover: false, mode });
     }
   }
 
@@ -2841,10 +3538,14 @@
     styleEl.textContent = SHADOW_STYLES;
     shadowRoot.appendChild(styleEl);
 
-    // Subtle Edge Handle
+    // Subtle Peer-Level Edge Dock (To-Do + Scratchpad)
+    edgeDockEl = document.createElement("div");
+    edgeDockEl.id = "ptEdgeDock";
+    edgeDockEl.className = "pt-edge-dock edge-right";
+
     handleEl = document.createElement("button");
     handleEl.type = "button";
-    handleEl.className = "pt-todo-handle edge-right";
+    handleEl.className = "pt-dock-btn pt-todo-handle";
     handleIconEl = document.createElement("span");
     handleIconEl.className = "pt-todo-handle-icon";
     handleIconEl.appendChild(iconCheckSquare(14));
@@ -2858,8 +3559,28 @@
     handleEl.appendChild(handleBadgeEl);
     handleEl.appendChild(handleTimerEl);
 
-    // Handle pointer drag + snap
-    handleEl.addEventListener("pointerdown", (e) => {
+    dockDividerEl = document.createElement("span");
+    dockDividerEl.className = "pt-dock-divider";
+    dockDividerEl.setAttribute("aria-hidden", "true");
+
+    notesHandleEl = document.createElement("button");
+    notesHandleEl.type = "button";
+    notesHandleEl.className = "pt-dock-btn pt-notes-handle";
+    notesIconEl = document.createElement("span");
+    notesIconEl.className = "pt-notes-handle-icon";
+    notesIconEl.appendChild(iconNote(14));
+    notesDotEl = document.createElement("span");
+    notesDotEl.className = "pt-notes-handle-dot";
+    notesDotEl.style.display = "none";
+    notesHandleEl.appendChild(notesIconEl);
+    notesHandleEl.appendChild(notesDotEl);
+
+    edgeDockEl.appendChild(handleEl);
+    edgeDockEl.appendChild(dockDividerEl);
+    edgeDockEl.appendChild(notesHandleEl);
+
+    // Dock pointer drag + snap (works from either peer button)
+    const startDockDrag = (e) => {
       if (e.button !== 0) return;
       clearHoverTimer();
       dragState = {
@@ -2869,37 +3590,37 @@
         isDragging: false
       };
       try {
-        handleEl.setPointerCapture?.(e.pointerId);
+        edgeDockEl.setPointerCapture?.(e.pointerId);
       } catch {}
-    });
+    };
 
-    handleEl.addEventListener("pointermove", (e) => {
+    const moveDockDrag = (e) => {
       if (!dragState || dragState.pointerId !== e.pointerId) return;
       const dist = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
       if (!dragState.isDragging && dist >= DRAG_THRESHOLD_PX) {
         dragState.isDragging = true;
         clearHoverTimer();
-        handleEl.classList.add("is-dragging");
+        edgeDockEl.classList.add("is-dragging");
       }
       if (dragState.isDragging) {
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
         const leftPx = Math.min(Math.max(e.clientX - 18, 6), Math.max(6, vw - 42));
         const topPx = Math.min(Math.max(e.clientY - 18, 6), Math.max(6, vh - 42));
-        handleEl.style.right = "";
-        handleEl.style.bottom = "";
-        handleEl.style.left = `${Math.round(leftPx)}px`;
-        handleEl.style.top = `${Math.round(topPx)}px`;
+        edgeDockEl.style.right = "";
+        edgeDockEl.style.bottom = "";
+        edgeDockEl.style.left = `${Math.round(leftPx)}px`;
+        edgeDockEl.style.top = `${Math.round(topPx)}px`;
       }
-    });
+    };
 
     const finishDrag = async (e) => {
       if (!dragState || dragState.pointerId !== e.pointerId) return;
       const wasDragging = dragState.isDragging;
       dragState = null;
-      handleEl.classList.remove("is-dragging");
+      edgeDockEl.classList.remove("is-dragging");
       try {
-        handleEl.releasePointerCapture?.(e.pointerId);
+        edgeDockEl.releasePointerCapture?.(e.pointerId);
       } catch {}
 
       if (wasDragging) {
@@ -2917,36 +3638,55 @@
       }
     };
 
-    handleEl.addEventListener("pointerup", finishDrag);
-    handleEl.addEventListener("pointercancel", finishDrag);
+    edgeDockEl.addEventListener("pointerdown", startDockDrag);
+    edgeDockEl.addEventListener("pointermove", moveDockDrag);
+    edgeDockEl.addEventListener("pointerup", finishDrag);
+    edgeDockEl.addEventListener("pointercancel", finishDrag);
 
-    handleEl.addEventListener("click", () => {
+    const handlePeerClick = (mode) => {
       if (Date.now() - justDraggedAt < 250) return;
-      if (state.isOpen && state.openedByHoverAt && Date.now() - state.openedByHoverAt < HOVER_CLICK_GRACE_MS) {
+      if (
+        state.isOpen &&
+        state.drawerMode === mode &&
+        state.openedByHoverAt &&
+        Date.now() - state.openedByHoverAt < HOVER_CLICK_GRACE_MS
+      ) {
         state.openedByHoverAt = 0;
-        if (composerInput && state.activeTab === "tasks") {
+        if (mode === "notes") {
+          notesTextareaEl?.focus();
+        } else if (composerInput && state.activeTab === "tasks") {
           composerInput.focus();
         }
         return;
       }
-      toggleDrawer();
-    });
+      if (state.isOpen && state.drawerMode !== mode) {
+        flushScratchpadSave().catch(() => {});
+        openDrawer({ byHover: false, mode });
+        return;
+      }
+      toggleDrawer(mode);
+    };
 
-    handleEl.addEventListener("pointerenter", () => {
+    const handlePeerHoverEnter = (mode) => {
       if (!state.settings.hoverOpen || state.isOpen || dragState?.isDragging) return;
       clearHoverTimer();
+      hoverOpenMode = mode;
       hoverOpenTimer = setTimeout(() => {
         if (!state.isOpen && !dragState?.isDragging) {
-          openDrawer({ byHover: true });
+          openDrawer({ byHover: true, mode: hoverOpenMode });
         }
       }, state.settings.hoverDelayMs);
-    });
+    };
 
-    handleEl.addEventListener("pointerleave", () => {
-      clearHoverTimer();
-    });
+    handleEl.addEventListener("click", () => handlePeerClick("todo"));
+    handleEl.addEventListener("pointerenter", () => handlePeerHoverEnter("todo"));
+    handleEl.addEventListener("pointerleave", () => clearHoverTimer());
 
-    shadowRoot.appendChild(handleEl);
+    notesHandleEl.addEventListener("click", () => handlePeerClick("notes"));
+    notesHandleEl.addEventListener("pointerenter", () => handlePeerHoverEnter("notes"));
+    notesHandleEl.addEventListener("pointerleave", () => clearHoverTimer());
+
+    shadowRoot.appendChild(edgeDockEl);
 
     // Drawer Panel
     drawerEl = document.createElement("aside");
@@ -2960,21 +3700,21 @@
 
     const titleGroup = document.createElement("div");
     titleGroup.className = "pt-drawer-title-group";
-    const titleIcon = document.createElement("span");
-    titleIcon.className = "pt-drawer-title-icon";
-    titleIcon.appendChild(iconCheckSquare(16));
+    titleIconEl = document.createElement("span");
+    titleIconEl.className = "pt-drawer-title-icon";
+    titleIconEl.appendChild(iconCheckSquare(16));
     titleEl = document.createElement("h2");
     titleEl.className = "pt-drawer-title";
     countBadgeEl = document.createElement("span");
     countBadgeEl.className = "pt-drawer-count";
     countBadgeEl.style.display = "none";
-    titleGroup.appendChild(titleIcon);
+    titleGroup.appendChild(titleIconEl);
     titleGroup.appendChild(titleEl);
     titleGroup.appendChild(countBadgeEl);
 
-    const tabs = document.createElement("div");
-    tabs.className = "pt-drawer-tabs";
-    tabs.setAttribute("role", "tablist");
+    tabsEl = document.createElement("div");
+    tabsEl.className = "pt-drawer-tabs";
+    tabsEl.setAttribute("role", "tablist");
 
     tasksTabBtn = document.createElement("button");
     tasksTabBtn.type = "button";
@@ -2999,11 +3739,21 @@
       renderTimerBar();
       renderBody();
     });
-    tabs.appendChild(tasksTabBtn);
-    tabs.appendChild(logTabBtn);
+    tabsEl.appendChild(tasksTabBtn);
+    tabsEl.appendChild(logTabBtn);
 
     const headerActions = document.createElement("div");
     headerActions.className = "pt-header-actions";
+
+    peerSwitchBtn = document.createElement("button");
+    peerSwitchBtn.type = "button";
+    peerSwitchBtn.className = "pt-icon-btn pt-peer-switch-btn";
+    peerSwitchBtn.appendChild(iconNote(14));
+    peerSwitchBtn.addEventListener("click", async () => {
+      await flushScratchpadSave();
+      const nextMode = state.drawerMode === "notes" ? "todo" : "notes";
+      openDrawer({ byHover: false, mode: nextMode });
+    });
 
     pinBtn = document.createElement("button");
     pinBtn.type = "button";
@@ -3030,6 +3780,7 @@
     closeBtn.appendChild(iconClose(14));
     closeBtn.addEventListener("click", () => closeDrawer());
 
+    headerActions.appendChild(peerSwitchBtn);
     headerActions.appendChild(pinBtn);
     headerActions.appendChild(settingsBtn);
     headerActions.appendChild(closeBtn);
@@ -3039,7 +3790,7 @@
     settingsPopoverEl.style.display = "none";
 
     header.appendChild(titleGroup);
-    header.appendChild(tabs);
+    header.appendChild(tabsEl);
     header.appendChild(headerActions);
     header.appendChild(settingsPopoverEl);
     drawerEl.appendChild(header);
@@ -3112,6 +3863,156 @@
     drawerBodyEl.className = "pt-drawer-body";
     drawerEl.appendChild(drawerBodyEl);
 
+    // Scratchpad (Notes) View
+    notesViewEl = document.createElement("div");
+    notesViewEl.className = "pt-notes-view";
+    notesViewEl.style.display = "none";
+
+    notesSlotsBarEl = document.createElement("div");
+    notesSlotsBarEl.className = "pt-notes-slots";
+    notesViewEl.appendChild(notesSlotsBarEl);
+
+    const editorWrap = document.createElement("div");
+    editorWrap.className = "pt-notes-editor-wrap";
+
+    notesTextareaEl = document.createElement("textarea");
+    notesTextareaEl.className = "pt-notes-textarea";
+    notesTextareaEl.spellcheck = false;
+    notesTextareaEl.addEventListener("input", () => {
+      const activeSlot = getActiveScratchpadSlot();
+      if (!activeSlot) return;
+      clearUndoBackup();
+      if (state.notesFeedback?.type === "error") {
+        state.notesFeedback = null;
+      }
+      const nextVal = notesTextareaEl.value;
+      const now = Date.now();
+      state.scratchpad = {
+        ...state.scratchpad,
+        slots: state.scratchpad.slots.map((s) =>
+          s.id === activeSlot.id ? { ...s, content: nextVal, updatedAt: now } : s
+        )
+      };
+      renderHandleBadge();
+      renderNotesFooter();
+      scheduleScratchpadSave();
+    });
+    notesTextareaEl.addEventListener("blur", () => {
+      flushScratchpadSave().catch(() => {});
+    });
+
+    editorWrap.appendChild(notesTextareaEl);
+    notesViewEl.appendChild(editorWrap);
+
+    const notesFooter = document.createElement("div");
+    notesFooter.className = "pt-notes-footer";
+
+    const notesActions = document.createElement("div");
+    notesActions.className = "pt-notes-actions";
+
+    notesCopyBtn = document.createElement("button");
+    notesCopyBtn.type = "button";
+    notesCopyBtn.className = "pt-notes-tool-btn pt-notes-copy-btn";
+    notesCopyBtn.addEventListener("click", async () => {
+      const text = notesTextareaEl ? notesTextareaEl.value : getActiveScratchpadSlot()?.content || "";
+      try {
+        await navigator.clipboard?.writeText?.(text);
+      } catch {}
+      setNotesFeedback("copied", getL().copiedBtn, 1500);
+    });
+
+    notesJsonBtn = document.createElement("button");
+    notesJsonBtn.type = "button";
+    notesJsonBtn.className = "pt-notes-tool-btn pt-notes-json-btn";
+    notesJsonBtn.addEventListener("click", async () => {
+      const activeSlot = getActiveScratchpadSlot();
+      if (!activeSlot) return;
+      const rawText = notesTextareaEl ? notesTextareaEl.value : activeSlot.content;
+      const res = formatJsonText(rawText);
+      if (!res.ok) {
+        setNotesFeedback("error", getL().jsonError, 2200);
+        return;
+      }
+      clearUndoBackup();
+      state.notesFeedback = null;
+      const nextSlots = state.scratchpad.slots.map((s) =>
+        s.id === activeSlot.id ? { ...s, content: res.formatted, updatedAt: Date.now() } : s
+      );
+      await persistScratchpad({ ...state.scratchpad, slots: nextSlots });
+      renderAll();
+    });
+
+    notesMonoBtn = document.createElement("button");
+    notesMonoBtn.type = "button";
+    notesMonoBtn.className = "pt-notes-tool-btn pt-notes-mono-btn";
+    notesMonoBtn.addEventListener("click", async () => {
+      await flushScratchpadSave();
+      await persistScratchpad({ ...state.scratchpad, mono: !state.scratchpad.mono });
+      renderNotesView({ syncTextareaValue: false });
+    });
+
+    notesClearBtn = document.createElement("button");
+    notesClearBtn.type = "button";
+    notesClearBtn.className = "pt-notes-tool-btn is-danger pt-notes-clear-btn";
+    notesClearBtn.addEventListener("click", async () => {
+      const activeSlot = getActiveScratchpadSlot();
+      if (!activeSlot) return;
+      const currentContent = notesTextareaEl ? notesTextareaEl.value : activeSlot.content;
+      if (!currentContent) return;
+      clearUndoBackup();
+      state.lastClearedBackup = { slotId: activeSlot.id, content: currentContent };
+      notesUndoTimer = setTimeout(() => {
+        notesUndoTimer = null;
+        state.lastClearedBackup = null;
+        renderNotesFooter();
+      }, 5000);
+      const nextSlots = state.scratchpad.slots.map((s) =>
+        s.id === activeSlot.id ? { ...s, content: "", updatedAt: Date.now() } : s
+      );
+      await persistScratchpad({ ...state.scratchpad, slots: nextSlots });
+      renderAll();
+    });
+
+    notesUndoBtn = document.createElement("button");
+    notesUndoBtn.type = "button";
+    notesUndoBtn.className = "pt-notes-tool-btn is-undo pt-notes-undo-btn";
+    notesUndoBtn.style.display = "none";
+    notesUndoBtn.addEventListener("click", async () => {
+      const backup = state.lastClearedBackup;
+      if (!backup) return;
+      clearUndoBackup();
+      const nextSlots = state.scratchpad.slots.map((s) =>
+        s.id === backup.slotId ? { ...s, content: backup.content, updatedAt: Date.now() } : s
+      );
+      await persistScratchpad({
+        ...state.scratchpad,
+        activeSlotId: backup.slotId,
+        slots: nextSlots
+      });
+      renderAll();
+    });
+
+    notesActions.appendChild(notesCopyBtn);
+    notesActions.appendChild(notesJsonBtn);
+    notesActions.appendChild(notesMonoBtn);
+    notesActions.appendChild(notesClearBtn);
+    notesActions.appendChild(notesUndoBtn);
+
+    const notesMeta = document.createElement("div");
+    notesMeta.className = "pt-notes-meta";
+    notesStatusEl = document.createElement("span");
+    notesStatusEl.className = "pt-notes-status";
+    notesStatusEl.style.display = "none";
+    notesStatsEl = document.createElement("span");
+    notesStatsEl.className = "pt-notes-stats";
+    notesMeta.appendChild(notesStatusEl);
+    notesMeta.appendChild(notesStatsEl);
+
+    notesFooter.appendChild(notesActions);
+    notesFooter.appendChild(notesMeta);
+    notesViewEl.appendChild(notesFooter);
+    drawerEl.appendChild(notesViewEl);
+
     shadowRoot.appendChild(drawerEl);
 
     // Stop all key events from leaking out of Shadow DOM to host-page hotkey listeners
@@ -3126,7 +4027,7 @@
           renderSettingsPopover();
           return;
         }
-        if (state.editingTodoId) {
+        if (state.editingTodoId || state.editingSlotId) {
           return;
         }
         e.preventDefault();
@@ -3159,7 +4060,7 @@
 
   // Global Escape fallback
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.isOpen && !state.editingTodoId) {
+    if (e.key === "Escape" && state.isOpen && !state.editingTodoId && !state.editingSlotId) {
       if (state.settingsPopoverOpen) {
         state.settingsPopoverOpen = false;
         renderHeader();
@@ -3179,6 +4080,7 @@
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local" || !changes) return;
       let changed = false;
+      let scratchpadSyncOnly = false;
 
       if (changes[TODO_ITEMS_KEY]) {
         const nextRaw = changes[TODO_ITEMS_KEY].newValue;
@@ -3198,6 +4100,22 @@
         state.focusLogs = dedupeFocusLogs(changes[TODO_FOCUS_LOG_KEY].newValue);
         changed = true;
       }
+      if (changes[SCRATCHPAD_KEY] && !scratchpadDirty) {
+        const nextPad = normalizeScratchpad(changes[SCRATCHPAD_KEY].newValue);
+        const prevSlot = getActiveScratchpadSlot();
+        const nextSlot = nextPad.slots.find((s) => s.id === nextPad.activeSlotId) || nextPad.slots[0];
+        const isTextareaFocused = Boolean(shadowRoot && notesTextareaEl && shadowRoot.activeElement === notesTextareaEl);
+        const sameSlotContent = Boolean(prevSlot && nextSlot && prevSlot.id === nextSlot.id && prevSlot.content === nextSlot.content);
+        state.scratchpad = nextPad;
+        if (!changed) {
+          scratchpadSyncOnly = true;
+        }
+        changed = true;
+        if (isTextareaFocused && sameSlotContent) {
+          renderAll({ syncTextareaValue: false });
+          return;
+        }
+      }
       if (changes[LANG_KEY]) {
         const nextLang = changes[LANG_KEY].newValue;
         if (nextLang === "ja" || nextLang === "en") {
@@ -3207,7 +4125,7 @@
       }
 
       if (changed) {
-        renderAll();
+        renderAll({ syncTextareaValue: !scratchpadSyncOnly || !shadowRoot?.activeElement || shadowRoot.activeElement !== notesTextareaEl });
       }
     });
   }
@@ -3223,10 +4141,13 @@
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || typeof message !== "object") return;
       if (message.type === "OPEN_TODO_DRAWER") {
-        openDrawer({ byHover: false });
+        openDrawer({ byHover: false, mode: "todo" });
+        sendResponse({ success: true });
+      } else if (message.type === "OPEN_NOTES_DRAWER") {
+        openDrawer({ byHover: false, mode: "notes" });
         sendResponse({ success: true });
       } else if (message.type === "TOGGLE_TODO_DRAWER") {
-        toggleDrawer();
+        toggleDrawer("todo");
         sendResponse({ success: true });
       }
     });
@@ -3234,9 +4155,10 @@
 
   // Expose imperative API for overlay.js & New Tab
   window.__POWERLESS_TOY_TODO_DRAWER__ = {
-    open: () => openDrawer({ byHover: false }),
+    open: () => openDrawer({ byHover: false, mode: "todo" }),
+    openNotes: () => openDrawer({ byHover: false, mode: "notes" }),
     close: () => closeDrawer(),
-    toggle: () => toggleDrawer(),
+    toggle: () => toggleDrawer(state.isOpen ? state.drawerMode : "todo"),
     isOpen: () => state.isOpen
   };
 

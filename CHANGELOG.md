@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.10.0] - 2026-12-25
+
+### Added
+- **Peer-Level Floating Scratchpad (Temporary Text Relay)**:
+  - Upgraded the draggable 4-edge-snapping floating dock with two distinct peer buttons: **To-Do** and **Notes (Scratchpad)**, allowing one-hover/one-click access to either panel without nesting Notes inside To-Do tabs.
+  - Lightweight slot pills (`#1`, `#2`, `#3`, up to 8 slots with inline double-click rename and delete), auto-saving textarea (200ms debounce, isolated `powerless_toy_scratchpad_v1` storage with real-time cross-tab sync), and an offline utility bar (**Copy**, **JSON 2-space pretty-print**, **Mono** font toggle, **Clear** with 5-second **Undo**, and line/char stats).
+  - Terminal quick-append in `Ctrl+Shift+K` / `Cmd+Shift+K` via `n <text>` / `note <text>` (or `note` to open Scratchpad directly), plus a peer **Scratchpad** entry in the New Tab More Menu.
+
+---
+
 ## [0.9.0] - 2026-12-25
 
 ### Added

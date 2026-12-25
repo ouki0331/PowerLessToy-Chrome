@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Message Center</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <span id="status-dot" class="dot disconnected"></span>
+      <span class="title">Message Center</span>
+      <span id="status-text" class="status-pill">已断开</span>
+    </div>
+    <div class="header-actions">
+      <button id="open-panel-btn" class="btn btn-sm" type="button" title="打开完整 7 天日志面板">面板 ↗</button>
+      <button id="toggle-btn" class="btn btn-sm" type="button">暂停</button>
+      <button id="reconnect-btn" class="btn btn-sm" type="button" title="重新连接">重连</button>
+    </div>
+  </header>
+
+  <section class="config-card">
+    <div class="url-row">
+      <input id="ws-url" type="text" placeholder="ws://localhost:8080" spellcheck="false" />
+      <button id="save-url-btn" class="btn btn-primary btn-sm" type="button">保存</button>
+    </div>
+    <div id="error-banner" class="error-banner hidden"></div>
+    <div class="toggles-row">
+      <label class="toggle-item">
+        <input id="anti-flood" type="checkbox" />
+        <span>防刷屏聚合</span>
+      </label>
+      <label class="toggle-item">
+        <input id="os-fallback" type="checkbox" />
+        <span>失焦转系统通知</span>
+      </label>
+      <button id="test-btn" class="btn btn-sm" type="button">测试通知</button>
+    </div>
+  </section>
+
+  <section class="history-section">
+    <div class="history-toolbar">
+      <div class="filter-tabs" role="tablist">
+        <button class="filter-tab active" data-filter="all" type="button">全部</button>
+        <button class="filter-tab" data-filter="error" type="button">Error</button>
+        <button class="filter-tab" data-filter="warning" type="button">Warn</button>
+        <button class="filter-tab" data-filter="info" type="button">Info</button>
+      </div>
+      <button id="clear-btn" class="btn-link" type="button">清空</button>
+    </div>
+    <div id="history-list" class="history-list">
+      <div class="empty-state">暂无告警记录</div>
+    </div>
+  </section>
+
+  <script src="index.js"></script>
+</body>
+</html>

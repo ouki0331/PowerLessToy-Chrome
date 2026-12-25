@@ -11,6 +11,8 @@ export const TODO_ITEMS_KEY = "powerless_toy_todos_v1";
 export const TODO_SETTINGS_KEY = "powerless_toy_todo_settings_v1";
 export const TODO_TIMER_KEY = "powerless_toy_todo_timer_v1";
 export const TODO_FOCUS_LOG_KEY = "powerless_toy_todo_focus_log_v1";
+export const SCRATCHPAD_KEY = "powerless_toy_scratchpad_v1";
+export const MAX_SCRATCHPAD_SLOTS = 8;
 
 export const TODO_MESSAGE_TYPES = {
   LOAD: "TODO_LOAD",
@@ -24,7 +26,19 @@ export const TODO_MESSAGE_TYPES = {
   SAVE_SETTINGS: "TODO_SAVE_SETTINGS",
   OPEN_DRAWER: "OPEN_TODO_DRAWER",
   TOGGLE_DRAWER: "TOGGLE_TODO_DRAWER",
-  START_TIMER: "TODO_TIMER_START"
+  START_TIMER: "TODO_TIMER_START",
+  OPEN_NOTES: "OPEN_NOTES_DRAWER",
+  NOTE_APPEND: "NOTE_APPEND"
+};
+
+export const DEFAULT_SCRATCHPAD = {
+  activeSlotId: "slot_1",
+  mono: false,
+  slots: [
+    { id: "slot_1", title: "#1", content: "", updatedAt: 0 },
+    { id: "slot_2", title: "#2", content: "", updatedAt: 0 },
+    { id: "slot_3", title: "#3", content: "", updatedAt: 0 }
+  ]
 };
 
 export const DEFAULT_TODO_TIMER = {
@@ -152,11 +166,13 @@ export function normalizeTodoSettings(raw) {
 }
 
 /**
- * Parse terminal-style quick-add and focus timer commands:
+ * Parse terminal-style quick-add, focus timer, and scratchpad commands:
  * - "todo" -> { isTodoCommand: true, action: "open", text: "", focus: false }
  * - "todo <task>" / "todo: <task>" -> { isTodoCommand: true, action: "add", text, focus }
  * - "t <task>" -> { isTodoCommand: true, action: "add", text, focus }
  * - "focus" / "focus <minutes>" / "focus <minutes> <task>" -> { isTodoCommand: true, action: "focus", durationMin, text }
+ * - "note" / "notes" -> { isTodoCommand: true, action: "openNotes", text: "" }
+ * - "note <text>" / "n <text>" -> { isTodoCommand: true, action: "appendNote", text }
  * Prefixing task with "!" marks it as Focus (e.g. "t !fix build").
  */
 export function parseTodoCommand(rawInput) {
@@ -170,6 +186,48 @@ export function parseTodoCommand(rawInput) {
   if (typeof rawInput !== "string") return emptyResult;
   const trimmed = rawInput.trim();
   if (!trimmed) return emptyResult;
+
+  if (/^notes?$/i.test(trimmed)) {
+    return {
+      isTodoCommand: true,
+      action: "openNotes",
+      text: ""
+    };
+  }
+
+  const noteMatch = trimmed.match(/^notes?(?::|\s+)(.*)$/i);
+  if (noteMatch) {
+    const rest = (noteMatch[1] || "").trim();
+    if (!rest) {
+      return {
+        isTodoCommand: true,
+        action: "openNotes",
+        text: ""
+      };
+    }
+    return {
+      isTodoCommand: true,
+      action: "appendNote",
+      text: rest
+    };
+  }
+
+  const shortNoteMatch = trimmed.match(/^n\s+(.+)$/i);
+  if (shortNoteMatch) {
+    const rest = (shortNoteMatch[1] || "").trim();
+    if (!rest) {
+      return {
+        isTodoCommand: true,
+        action: "openNotes",
+        text: ""
+      };
+    }
+    return {
+      isTodoCommand: true,
+      action: "appendNote",
+      text: rest
+    };
+  }
 
   if (/^focus$/i.test(trimmed)) {
     return {
@@ -823,4 +881,103 @@ export async function completeTodoTimer(now = Date.now()) {
     });
   }
   return completedTimer;
+}
+
+function cloneDefaultScratchpadSlots() {
+  return DEFAULT_SCRATCHPAD.slots.map((slot) => ({ ...slot }));
+}
+
+export function normalizeScratchpad(raw) {
+  if (!raw || typeof raw !== "object") {
+    return {
+      activeSlotId: DEFAULT_SCRATCHPAD.activeSlotId,
+      mono: DEFAULT_SCRATCHPAD.mono,
+      slots: cloneDefaultScratchpadSlots()
+    };
+  }
+
+  const slots = [];
+  const seenIds = new Set();
+  if (Array.isArray(raw.slots)) {
+    for (const entry of raw.slots) {
+      if (!entry || typeof entry !== "object") continue;
+      if (slots.length >= MAX_SCRATCHPAD_SLOTS) break;
+      const fallbackId = `slot_${slots.length + 1}`;
+      const rawId = typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : fallbackId;
+      if (seenIds.has(rawId)) continue;
+      seenIds.add(rawId);
+
+      const rawTitle = typeof entry.title === "string" ? entry.title.trim() : "";
+      const title = rawTitle ? rawTitle.slice(0, 24) : `#${slots.length + 1}`;
+      const content = typeof entry.content === "string" ? entry.content : "";
+      const updatedAt =
+        typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0
+          ? entry.updatedAt
+          : 0;
+
+      slots.push({ id: rawId, title, content, updatedAt });
+    }
+  }
+
+  const finalSlots = slots.length > 0 ? slots : cloneDefaultScratchpadSlots();
+  const requestedActive = typeof raw.activeSlotId === "string" ? raw.activeSlotId.trim() : "";
+  const activeSlotId = finalSlots.some((s) => s.id === requestedActive)
+    ? requestedActive
+    : finalSlots[0].id;
+
+  return {
+    activeSlotId,
+    mono: Boolean(raw.mono),
+    slots: finalSlots
+  };
+}
+
+export function formatJsonText(rawText) {
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    return { ok: false, error: "Empty JSON input" };
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    return { ok: true, formatted: JSON.stringify(parsed, null, 2) };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Invalid JSON" };
+  }
+}
+
+export async function loadScratchpad() {
+  const raw = await readStorageKey(SCRATCHPAD_KEY);
+  return normalizeScratchpad(raw);
+}
+
+export async function saveScratchpad(next) {
+  const normalized = normalizeScratchpad(next);
+  await writeStorageKey(SCRATCHPAD_KEY, normalized);
+  return normalized;
+}
+
+export async function appendScratchpadNote(text, now = Date.now()) {
+  const clean = typeof text === "string" ? text.trim() : "";
+  if (!clean) return null;
+
+  const current = await loadScratchpad();
+  const targetId = current.activeSlotId || current.slots[0].id;
+  const nextSlots = current.slots.map((slot) => {
+    if (slot.id !== targetId) return slot;
+    const prefix = slot.content
+      ? slot.content.endsWith("\n")
+        ? slot.content
+        : `${slot.content}\n`
+      : "";
+    return {
+      ...slot,
+      content: `${prefix}${clean}`,
+      updatedAt: now
+    };
+  });
+
+  return await saveScratchpad({
+    ...current,
+    activeSlotId: targetId,
+    slots: nextSlots
+  });
 }

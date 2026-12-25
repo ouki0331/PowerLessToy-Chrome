@@ -174,7 +174,8 @@
     checkCircle: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
     book: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`,
     sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 5.6L20 10l-5.6 2.4L12 18l-2.4-5.6L4 10l5.6-2.4z"></path></svg>`,
-    clock: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>`
+    clock: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>`,
+    fileText: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`
   };
 
   // Localized string dictionary
@@ -233,6 +234,11 @@
       dictNoDefinitionsFound: "No dictionary definitions found for this word.",
       cmdTodoTitle: "Open To-Do Drawer",
       cmdTodoDesc: "View tasks, Focus items, and activity log (Alt+Shift+T)",
+      cmdNotesTitle: "Open Scratchpad",
+      cmdNotesDesc: "Temporary local notes & JSON relay across tabs",
+      noteAppendTitle: (text) => `Save to Scratchpad: "${text}"`,
+      noteAppendDesc: "Press Enter to append line to active Scratchpad slot",
+      noteSavedToast: "Saved to Scratchpad",
       todoAddTitle: (text) => `Add To-Do: "${text}"`,
       todoAddDesc: "Press Enter to save locally · Prefix ! to mark Focus",
       todoFocusBadge: "FOCUS",
@@ -313,6 +319,11 @@
       dictNoDefinitionsFound: "この単語の辞書定義が見つかりませんでした。",
       cmdTodoTitle: "To-Do ドロワーを開く",
       cmdTodoDesc: "タスク、フォーカス項目、アクティビティログを表示 (Alt+Shift+T)",
+      cmdNotesTitle: "スクラッチパッドを開く",
+      cmdNotesDesc: "タブ間で同期する一時メモ・JSON テキスト中継",
+      noteAppendTitle: (text) => `メモに保存: 「${text}」`,
+      noteAppendDesc: "Enter でアクティブなスロットに追記",
+      noteSavedToast: "メモに保存しました",
       todoAddTitle: (text) => `タスクを追加: 「${text}」`,
       todoAddDesc: "Enter でローカル保存 · 先頭に ! でフォーカス指定",
       todoFocusBadge: "FOCUS",
@@ -1524,6 +1535,28 @@
     const trimmed = rawInput.trim();
     if (!trimmed) return empty;
 
+    if (/^notes?$/i.test(trimmed)) {
+      return { isTodoCommand: true, action: "openNotes", text: "" };
+    }
+
+    const noteMatch = trimmed.match(/^notes?(?::|\s+)(.*)$/i);
+    if (noteMatch) {
+      const rest = (noteMatch[1] || "").trim();
+      if (!rest) {
+        return { isTodoCommand: true, action: "openNotes", text: "" };
+      }
+      return { isTodoCommand: true, action: "appendNote", text: rest };
+    }
+
+    const shortNoteMatch = trimmed.match(/^n\s+(.+)$/i);
+    if (shortNoteMatch) {
+      const rest = (shortNoteMatch[1] || "").trim();
+      if (!rest) {
+        return { isTodoCommand: true, action: "openNotes", text: "" };
+      }
+      return { isTodoCommand: true, action: "appendNote", text: rest };
+    }
+
     if (/^focus$/i.test(trimmed)) {
       return { isTodoCommand: true, action: "focus", durationMin: 25, text: "" };
     }
@@ -1578,6 +1611,33 @@
     }
     try {
       chrome.runtime.sendMessage({ type: "OPEN_TODO_DRAWER" });
+    } catch {}
+  }
+
+  function openNotesDrawerFromOverlay() {
+    closeOverlay();
+    if (window.__POWERLESS_TOY_TODO_DRAWER__ && typeof window.__POWERLESS_TOY_TODO_DRAWER__.openNotes === "function") {
+      window.__POWERLESS_TOY_TODO_DRAWER__.openNotes();
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "OPEN_NOTES_DRAWER" });
+    } catch {}
+  }
+
+  async function appendNoteFromOverlay(text) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "NOTE_APPEND",
+        text
+      });
+      if (resp?.success) {
+        els.toastText.textContent = getI18n().noteSavedToast;
+        els.toast.style.display = "flex";
+        setTimeout(() => {
+          closeOverlay();
+        }, 420);
+      }
     } catch {}
   }
 
@@ -1659,6 +1719,14 @@
         desc: t.cmdTodoDesc,
         icon: ICONS.checkCircle,
         action: () => openTodoDrawerFromOverlay()
+      },
+      {
+        type: "command",
+        id: "notesDrawer",
+        title: t.cmdNotesTitle,
+        desc: t.cmdNotesDesc,
+        icon: ICONS.fileText,
+        action: () => openNotesDrawerFromOverlay()
       },
       {
         type: "command",
@@ -2122,6 +2190,24 @@
           badge: `${todoCmd.durationMin}m`,
           icon: ICONS.clock,
           action: () => startFocusTimerFromOverlay(todoCmd.durationMin, todoCmd.text)
+        };
+      } else if (todoCmd.action === "appendNote") {
+        todoItem = {
+          type: "command",
+          id: "noteQuickAppend",
+          title: t.noteAppendTitle(todoCmd.text),
+          desc: t.noteAppendDesc,
+          icon: ICONS.fileText,
+          action: () => appendNoteFromOverlay(todoCmd.text)
+        };
+      } else if (todoCmd.action === "openNotes") {
+        todoItem = {
+          type: "command",
+          id: "noteOpenDrawer",
+          title: t.cmdNotesTitle,
+          desc: t.cmdNotesDesc,
+          icon: ICONS.fileText,
+          action: () => openNotesDrawerFromOverlay()
         };
       } else if (todoCmd.action === "add") {
         todoItem = {

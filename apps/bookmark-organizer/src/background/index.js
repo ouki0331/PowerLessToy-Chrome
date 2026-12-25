@@ -56,7 +56,8 @@ import {
   clearCompletedTodos,
   loadTodoSettings,
   saveTodoSettings,
-  startTodoTimer
+  startTodoTimer,
+  appendScratchpadNote
 } from "../todo/todo-store.js";
 
 const CONTEXT_MENU_ID = "dict-lookup-selection";
@@ -1461,8 +1462,21 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return true;
     }
 
+    if (message.type === TODO_MESSAGE_TYPES.NOTE_APPEND) {
+      (async () => {
+        try {
+          const scratchpad = await appendScratchpadNote(message.text);
+          sendResponse({ success: Boolean(scratchpad), scratchpad });
+        } catch (err) {
+          sendResponse({ success: false, error: err.message });
+        }
+      })();
+      return true;
+    }
+
     if (
       message.type === TODO_MESSAGE_TYPES.OPEN_DRAWER ||
+      message.type === TODO_MESSAGE_TYPES.OPEN_NOTES ||
       message.type === TODO_MESSAGE_TYPES.TOGGLE_DRAWER
     ) {
       (async () => {

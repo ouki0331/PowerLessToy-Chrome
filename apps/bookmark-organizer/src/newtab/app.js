@@ -223,6 +223,9 @@ const elements = {
   get todoDrawerBtn() { return el("todoDrawerBtn"); },
   get todoDrawerBtnIcon() { return el("todoDrawerBtnIcon"); },
   get todoDrawerBtnText() { return el("todoDrawerBtnText"); },
+  get notesDrawerBtn() { return el("notesDrawerBtn"); },
+  get notesDrawerBtnIcon() { return el("notesDrawerBtnIcon"); },
+  get notesDrawerBtnText() { return el("notesDrawerBtnText"); },
   get dictSettingsBtn() { return el("dictSettingsBtn"); },
   get dictSettingsBtnIcon() { return el("dictSettingsBtnIcon"); },
   get dictSettingsBtnText() { return el("dictSettingsBtnText"); },
@@ -697,6 +700,7 @@ function initStaticIcons() {
   if (elements.moreMenuIcon) renderSvgIcon(elements.moreMenuIcon, SVG_ICONS.moreHorizontal);
   if (elements.shortcutsBtnIcon) renderSvgIcon(elements.shortcutsBtnIcon, SVG_ICONS.settings);
   if (elements.todoDrawerBtnIcon) renderSvgIcon(elements.todoDrawerBtnIcon, SVG_ICONS.checkSquare);
+  if (elements.notesDrawerBtnIcon) renderSvgIcon(elements.notesDrawerBtnIcon, SVG_ICONS.fileText);
   if (elements.dictSettingsBtnIcon) renderSvgIcon(elements.dictSettingsBtnIcon, SVG_ICONS.book);
   if (elements.dictModalCloseBtn?.querySelector(".icon-slot")) renderSvgIcon(elements.dictModalCloseBtn.querySelector(".icon-slot"), SVG_ICONS.close);
 
@@ -715,6 +719,7 @@ function updateI18nLabels() {
   if (elements.menuSectionContent) elements.menuSectionContent.textContent = t("menuSectionContent");
   if (elements.menuSectionData) elements.menuSectionData.textContent = t("menuSectionData");
   if (elements.todoDrawerBtnText) elements.todoDrawerBtnText.textContent = t("moreTodoDrawer");
+  if (elements.notesDrawerBtnText) elements.notesDrawerBtnText.textContent = t("moreNotesDrawer");
   if (elements.dictSettingsBtnText) elements.dictSettingsBtnText.textContent = t("moreDictSettings");
   if (elements.dictModalTitle) elements.dictModalTitle.textContent = t("dictModalTitle");
   if (elements.dictMasterEnableLabel) elements.dictMasterEnableLabel.textContent = t("dictMasterEnable");
@@ -1126,6 +1131,14 @@ function setupEventListeners() {
     closeMoreMenu();
     if (typeof window !== "undefined" && window.__POWERLESS_TOY_TODO_DRAWER__?.open) {
       window.__POWERLESS_TOY_TODO_DRAWER__.open();
+    }
+  });
+
+  // Scratchpad Button
+  elements.notesDrawerBtn?.addEventListener("click", () => {
+    closeMoreMenu();
+    if (typeof window !== "undefined" && window.__POWERLESS_TOY_TODO_DRAWER__?.openNotes) {
+      window.__POWERLESS_TOY_TODO_DRAWER__.openNotes();
     }
   });
 

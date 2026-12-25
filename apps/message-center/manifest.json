@@ -1,6 +1,38 @@
 {
   "manifest_version": 3,
   "name": "PowerLessToy Message Center",
-  "version": "0.1.0",
-  "description": "Receive, store, and display notifications."
+  "version": "0.2.0",
+  "description": "Receive backend WebSocket log alerts with focus-aware in-page toasts, anti-flood aggregation, 7-day log archive, and OS notifications.",
+  "permissions": [
+    "notifications",
+    "alarms",
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "options_ui": {
+    "page": "src/options/index.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_popup": "src/popup/index.html",
+    "default_title": "PowerLessToy Message Center",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "48": "assets/icons/icon-48.png",
+      "128": "assets/icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "src/background/index.js"
+  }
 }
